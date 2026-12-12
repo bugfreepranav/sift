@@ -14,6 +14,7 @@ Sift is a tech job-matching platform prioritising startups and India/remote engi
 - `app/memory.py` — Persistent user preferences (PostgreSQL / JSON fallback) and conversational session memory (Redis / in-memory fallback).
 - `app/agent.py` — Chat agent with Pydantic v2 strict tools (`MockAgentPlanner` when `OPENAI_API_KEY` is unset).
 - `app/api.py` — FastAPI server exposing `/health`, `/jobs`, `/jobs/search`, `/jobs/{job_id}`, `/chat`, `/preferences/{user_id}`, and `/sessions/{session_id}`.
+- `evals/` (`cases.py`, `run_evals.py`) & `.github/workflows/ci.yml` — 55-case eval suite (labeled as mock when no LLM key is set) and CI workflow.
 - `app/ingest.py` — Ingestion CLI (`python -m app.ingest`).
 - `config/companies.yaml` — Live-verified company boards across Greenhouse, Lever, and Ashby.
 - `tests/` — Unit and pipeline tests with saved sample API payloads.

@@ -1,6 +1,6 @@
 # Sift — Morning Progress Report
 
-> Updated after **Stage 4 (Chat Agent with Strict Pydantic v2 Tools & Postgres/Redis Memory)**. Subsequent stages will append/update below as completed.
+> Updated after **Stage 5 (55-Case Eval Suite & GitHub Actions CI)**. Subsequent stages will append/update below as completed.
 
 ## Environment Status
 - **Python**: `3.13.9` (`.venv` created inside repo)
@@ -96,3 +96,21 @@
 ### Failures / Untested Items
 - **Mock planner only**: `OPENAI_API_KEY` is unset, so agent reasoning ran with `MockAgentPlanner` (`is_mock=True`); live OpenAI tool-calling is **UNTESTED**.
 - **Redis (`RedisSessionStore`) & PostgreSQL (`PostgresPreferenceStore`) live connections**: **UNTESTED** (Docker/Redis/PostgreSQL not installed locally).
+
+---
+
+## Stage 5 — Eval Suite & GitHub Actions CI (DONE — mock planner eval only, NOT live LLM accuracy)
+
+### What Was Built
+- `evals/cases.py` — 55 deterministic eval cases across 4 categories: hybrid search (`20`), agent tool routing (`15`), lasting & session memory (`10`), and filtering edge cases (`10`).
+- `evals/run_evals.py` — Eval runner (`python -m evals.run_evals`) explicitly labeling results as `MOCK_AGENT_EVAL (mock planner, NOT live LLM accuracy)` with `live_llm_accuracy_measured: false`.
+- `tests/test_evals.py` — Pytest check verifying >= 50 cases and mock labeling.
+- `.github/workflows/ci.yml` — GitHub Actions workflow running `pytest -v` and `python -m evals.run_evals` on push/PR.
+
+### Commands Run & Observed Results
+1. `.\.venv\Scripts\python.exe -m evals.run_evals` -> **Mock eval (NOT real LLM accuracy): 55 / 55 passed (`pass_rate: 1.0`, `live_llm_accuracy_measured: false`)**.
+2. `.\.venv\Scripts\python.exe -m pytest -v` -> **48 passed in 3.77s**.
+
+### Failures / Untested Items
+- **Live LLM eval accuracy**: **UNTESTED** (`OPENAI_API_KEY` not set; eval numbers measure mock tool routing, hybrid search, strict schemas, and memory only).
+- **GitHub Actions CI remote runner**: Workflow YAML added locally; not pushed (`git push` prohibited by safety rules), so GitHub-hosted runner execution is **UNTESTED**.

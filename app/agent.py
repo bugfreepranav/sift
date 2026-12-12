@@ -270,7 +270,12 @@ class SiftToolExecutor:
 
 
 _JOB_ID_RE = re.compile(r"(?:job|id|#)\s*(\d+)\b", re.IGNORECASE)
-_EXCLUDE_COMPANY_RE = re.compile(r"\b(?:exclude|skip|hide|avoid|not)\s+([a-z0-9 .-]{2,30})", re.IGNORECASE)
+_EXCLUDE_COMPANY_RE = re.compile(
+    r"\b(?:exclude|skip|hide|avoid)\s+([a-z0-9.-]+(?:\s+[a-z0-9.-]+)*?)"
+    r"(?=\s+(?:and|or|but|remember|prefer|please|from|for|in)\b|[,.!?]|$)",
+    re.IGNORECASE,
+)
+_IN_LOCATION_RE = re.compile(r"\bin\s+([A-Z][a-zA-Z]+(?:\s+[A-Z][a-zA-Z]+)?)")
 
 _LOCATION_KEYWORDS: tuple[tuple[str, str], ...] = (
     ("bengaluru", "Bengaluru"),
@@ -328,6 +333,11 @@ def _extract_location_hint(text: str) -> str | None:
     for needle, canonical in _LOCATION_KEYWORDS:
         if re.search(rf"\b{re.escape(needle)}\b", low):
             return canonical
+    match = _IN_LOCATION_RE.search(text)
+    if match:
+        candidate = match.group(1).strip()
+        if candidate.lower() not in {"python", "java", "rust", "go", "react", "ml", "ai", "remote"}:
+            return candidate
     return None
 
 
@@ -389,7 +399,7 @@ def _run_mock_planner(
         executor.execute("save_preferences", {"reset": True})
         return "Cleared your saved job preferences. (Mock agent — set OPENAI_API_KEY in .env for live LLM mode.)"
 
-    if "what are my preference" in low or "show my preference" in low:
+    if re.search(r"\b(?:what are|show|get|view|list)\b.*\bpreferences?\b", low):
         prefs = executor.execute("get_preferences", {})
         return (
             f"Saved preferences: roles={prefs['preferred_roles']}, "

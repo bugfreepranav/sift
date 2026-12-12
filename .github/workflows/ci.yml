@@ -1,0 +1,41 @@
+name: Sift CI
+
+on:
+  push:
+    branches: ["main", "master"]
+  pull_request:
+    branches: ["main", "master"]
+
+jobs:
+  backend-tests-and-evals:
+    runs-on: ubuntu-latest
+    env:
+      HF_HUB_DISABLE_SYMLINKS_WARNING: "1"
+      USE_JSON_FALLBACK: "true"
+      LLM_PROVIDER: "mock"
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: "pip"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Cache fastembed model weights
+        uses: actions/cache@v4
+        with:
+          path: .cache/fastembed
+          key: fastembed-bge-small-v1.5
+
+      - name: Run pytest suite
+        run: pytest -v
+
+      - name: Run 55-case mock eval suite
+        run: python -m evals.run_evals
