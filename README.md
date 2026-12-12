@@ -2,7 +2,7 @@
 
 Sift is a tech job-matching platform prioritising startups and India/remote engineering roles.
 
-## Stages 1–2 — Job Collection & Hybrid Search
+## Stages 1–3 — Job Collection, Hybrid Search & FastAPI
 
 ### Structure
 - `app/fetchers/` (`base.py`, `greenhouse.py`, `lever.py`, `ashby.py`) — Public ATS JSON API fetchers with retries, timeouts, polite delays, HTML cleaning, and normalization.
@@ -11,6 +11,7 @@ Sift is a tech job-matching platform prioritising startups and India/remote engi
 - `app/db.py` — PostgreSQL (`pgvector` HNSW + `tsvector` GIN) storage and hybrid search, plus atomic `data/jobs.json` fallback when PostgreSQL/Docker is unavailable.
 - `app/embeddings.py` — Local `BAAI/bge-small-en-v1.5` embedding generator and incremental cache (`python -m app.embeddings`).
 - `app/search.py` — Hybrid search (`tsvector`/BM25 + dense vector similarity merged via Reciprocal Rank Fusion).
+- `app/api.py` — FastAPI server exposing `/health`, `/jobs`, `/jobs/search`, and `/jobs/{job_id}`.
 - `app/ingest.py` — Ingestion CLI (`python -m app.ingest`).
 - `config/companies.yaml` — Live-verified company boards across Greenhouse, Lever, and Ashby.
 - `tests/` — Unit and pipeline tests with saved sample API payloads.
@@ -28,7 +29,11 @@ Sift is a tech job-matching platform prioritising startups and India/remote engi
    python -m app.ingest
    python -m app.embeddings
    ```
-4. Run tests:
+4. Run FastAPI locally:
+   ```bash
+   uvicorn app.api:app --reload
+   ```
+5. Run tests:
    ```bash
    pytest -q
    ```

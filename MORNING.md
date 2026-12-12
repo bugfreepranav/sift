@@ -1,6 +1,6 @@
 # Sift — Morning Progress Report
 
-> Updated after **Stage 2 (Hybrid Search: tsvector + GIN, pgvector + HNSW, RRF)**. Subsequent stages will append/update below as completed.
+> Updated after **Stage 3 (FastAPI Endpoints)**. Subsequent stages will append/update below as completed.
 
 ## Environment Status
 - **Python**: `3.13.9` (`.venv` created inside repo)
@@ -59,3 +59,20 @@
 
 ### Failures / Untested Items
 - **PostgreSQL `tsvector` + `GIN` and `pgvector` + `HNSW` live query execution**: **UNTESTED** (Docker/PostgreSQL not installed locally; DDL and parameterized queries verified statically).
+
+---
+
+## Stage 3 — FastAPI Endpoints (DONE — verified via TestClient on unit fixtures and live 2,049 jobs)
+
+### What Was Built
+- `app/api.py` — FastAPI app with `GET /health`, `GET /jobs` (paginated + filtered), `GET /jobs/search` and `POST /jobs/search` (hybrid RRF search), and `GET /jobs/{job_id}` (job details / 404), plus CORS for `localhost:3000`.
+- `tests/test_api.py` — 4 API tests verifying health, filtering, GET/POST hybrid search, 404 handling, and query limit validation.
+
+### Commands Run & Observed Results
+1. `.\.venv\Scripts\python.exe -m pytest -v` -> **42 passed in 3.34s**
+2. Live FastAPI `TestClient` smoke test against 2,049 indexed jobs:
+   - `GET /health` -> `{'status': 'ok', 'storage_backend': 'json', 'active_jobs': 2049}`
+   - `GET /jobs/search?q=backend+python&location=India&limit=2` -> Top result ID `933` (`Databricks - Sr Software Engineer - Agentic Applications (Full Stack)`), fetched details via `GET /jobs/933`.
+
+### Failures / Untested Items
+- None for FastAPI endpoints against local JSON store (`PostgresJobStore` backend remains **UNTESTED** without Docker/Postgres).
