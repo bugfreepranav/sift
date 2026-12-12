@@ -1,6 +1,6 @@
 # Sift — Morning Progress Report
 
-> Updated after **Stage 7 (Next.js Chat & Job List Frontend)**. Final stage (Stage 8) follows.
+> Updated after **Stage 8 (All 8 Stages Complete)**. Docker, PostgreSQL, Redis, live LLM calls, and browser E2E remain **UNTESTED** because Docker/PostgreSQL/Redis and an LLM API key are absent on this machine.
 
 ## Environment Status
 - **Python**: `3.13.9` (`.venv` created inside repo)
@@ -148,3 +148,38 @@
 
 ### Failures / Untested Items
 - **Interactive browser UI rendering & live fetch against Uvicorn**: **UNTESTED** (static production build and TypeScript check passed; interactive browser session was not launched).
+
+---
+
+## Stage 8 — Full Docker Compose & Deployment Guide (DONE — YAML & configs validated; Docker build/runtime UNTESTED)
+
+### What Was Built
+- `Dockerfile` & `.dockerignore` — Python 3.13 backend image for FastAPI (`api`) and ingestion/indexing (`ingest`).
+- `frontend/Dockerfile` & `frontend/.dockerignore` — Multi-stage Node 24 standalone Next.js production image.
+- `docker-compose.yml` — Orchestrates all 5 services (`db` with `pgvector:pg16`, `redis:7-alpine`, `api`, `ingest` profile, and `frontend`), with healthchecks and named volumes (`pgdata`, `redisdata`, `fastembed_cache`).
+- `app/api.py` & `app/config.py` — Configurable `CORS_ORIGINS` via `.env`.
+- `DEPLOYMENT.md` & `README.md` — Docker Compose startup, local fallback dev instructions, and production deployment checklist (not deployed).
+- `tests/test_config_compose.py` — Verifies pinned versions in `requirements.txt` and `frontend/package.json`, valid `docker-compose.yml` services, and `config/companies.yaml` loading.
+
+### Final Verification Commands Run
+1. `.\.venv\Scripts\python.exe -m pytest -v` -> **56 passed in 20.64s**
+2. `.\.venv\Scripts\python.exe -m evals.run_evals` -> **Mock eval (NOT real LLM accuracy): 55 / 55 passed (`pass_rate: 1.0`, `live_llm_accuracy_measured: false`)**
+3. `cd frontend; npm run typecheck` -> **0 errors**
+4. `cd frontend; npm run build` -> **Next.js 16.5.1 production build succeeded**
+
+### Summary of Untested Integrations
+- **Docker / Docker Compose builds & container networking**: **UNTESTED** (Docker not installed).
+- **Live PostgreSQL (`pgvector` HNSW, `tsvector` GIN, `user_preferences`, `user_feedback`)**: **UNTESTED** (PostgreSQL not installed).
+- **Live Redis (`RedisSessionStore`)**: **UNTESTED** (Redis not installed).
+- **Live OpenAI LLM tool-calling (`_run_openai_agent`)**: **UNTESTED** (`OPENAI_API_KEY` not provided).
+- **GitHub Actions remote runner & live browser E2E**: **UNTESTED** (no `git push`, no live browser launch).
+
+### Your Next Steps
+1. To run immediately without Docker (using the 2,049 jobs already saved in `data/jobs.json` and vectors in `data/job_embeddings.npz`):
+   - Terminal 1: `.\.venv\Scripts\uvicorn.exe app.api:app --reload`
+   - Terminal 2: `cd frontend; npm run dev`
+   - Open `http://localhost:3000`.
+2. To run the full PostgreSQL + Redis + Docker stack:
+   - Install/start Docker Desktop, then run `docker compose up -d --build` and `docker compose --profile ingest run --rm ingest`.
+3. To enable real LLM reasoning instead of the mock planner:
+   - Add `OPENAI_API_KEY=...` and set `LLM_PROVIDER=openai` in `.env`.

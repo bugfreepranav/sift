@@ -151,14 +151,16 @@ def _execute_search(
 
 def create_app() -> FastAPI:
     """Create and configure the Sift FastAPI application."""
+    cfg = get_settings()
+    origins = [origin.strip() for origin in cfg.cors_origins.split(",") if origin.strip()]
     application = FastAPI(
         title="Sift Job Matching API",
-        version="0.3.0",
+        version="0.8.0",
         description="Hybrid job search, agent chat, and personalization API for Sift.",
     )
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["http://localhost:3000", "http://127.0.0.1:3000"],
+        allow_origins=origins,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],

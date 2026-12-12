@@ -35,6 +35,7 @@ class Settings(BaseSettings):
 
     api_host: str = "0.0.0.0"
     api_port: int = 8000
+    cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
     next_public_api_url: str = "http://localhost:8000"
 
     model_config = SettingsConfigDict(
