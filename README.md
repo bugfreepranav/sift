@@ -2,7 +2,7 @@
 
 Sift is a tech job-matching platform prioritising startups and India/remote engineering roles.
 
-## Stages 1–3 — Job Collection, Hybrid Search & FastAPI
+## Stages 1–4 — Job Collection, Hybrid Search, FastAPI & Chat Agent
 
 ### Structure
 - `app/fetchers/` (`base.py`, `greenhouse.py`, `lever.py`, `ashby.py`) — Public ATS JSON API fetchers with retries, timeouts, polite delays, HTML cleaning, and normalization.
@@ -11,7 +11,9 @@ Sift is a tech job-matching platform prioritising startups and India/remote engi
 - `app/db.py` — PostgreSQL (`pgvector` HNSW + `tsvector` GIN) storage and hybrid search, plus atomic `data/jobs.json` fallback when PostgreSQL/Docker is unavailable.
 - `app/embeddings.py` — Local `BAAI/bge-small-en-v1.5` embedding generator and incremental cache (`python -m app.embeddings`).
 - `app/search.py` — Hybrid search (`tsvector`/BM25 + dense vector similarity merged via Reciprocal Rank Fusion).
-- `app/api.py` — FastAPI server exposing `/health`, `/jobs`, `/jobs/search`, and `/jobs/{job_id}`.
+- `app/memory.py` — Persistent user preferences (PostgreSQL / JSON fallback) and conversational session memory (Redis / in-memory fallback).
+- `app/agent.py` — Chat agent with Pydantic v2 strict tools (`MockAgentPlanner` when `OPENAI_API_KEY` is unset).
+- `app/api.py` — FastAPI server exposing `/health`, `/jobs`, `/jobs/search`, `/jobs/{job_id}`, `/chat`, `/preferences/{user_id}`, and `/sessions/{session_id}`.
 - `app/ingest.py` — Ingestion CLI (`python -m app.ingest`).
 - `config/companies.yaml` — Live-verified company boards across Greenhouse, Lever, and Ashby.
 - `tests/` — Unit and pipeline tests with saved sample API payloads.

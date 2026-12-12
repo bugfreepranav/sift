@@ -4,9 +4,18 @@ from fastapi import Depends, FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
+from app.agent import ChatRequest, ChatResponse, run_chat_turn
 from app.config import Settings, get_settings
 from app.db import JobStore, get_job_store
 from app.embeddings import Embedder, get_local_embedder
+from app.memory import (
+    ChatMessage,
+    PreferenceStore,
+    SessionStore,
+    UserPreferences,
+    get_preference_store,
+    get_session_store,
+)
 from app.models import CompanyType, JobRecord, SearchFilters, SearchResult, SourceName
 from app.search import hybrid_search, matches_filters
 
@@ -59,6 +68,16 @@ def get_store_dep(settings: Settings = Depends(get_settings_dep)) -> JobStore:
 def get_embedder_dep() -> Embedder:
     """FastAPI dependency returning cached local embedding model."""
     return get_local_embedder()
+
+
+def get_pref_store_dep(settings: Settings = Depends(get_settings_dep)) -> PreferenceStore:
+    """FastAPI dependency returning user preference store."""
+    return get_preference_store(settings)
+
+
+def get_session_store_dep(settings: Settings = Depends(get_settings_dep)) -> SessionStore:
+    """FastAPI dependency returning conversational session memory store."""
+    return get_session_store(settings)
 
 
 def create_app() -> FastAPI:
@@ -175,6 +194,50 @@ def create_app() -> FastAPI:
         if job is None:
             raise HTTPException(status_code=404, detail=f"Job {job_id} not found")
         return job
+
+    @application.post("/chat", response_model=ChatResponse)
+    def chat_with_agent(
+        payload: ChatRequest,
+        store: JobStore = Depends(get_store_dep),
+        embedder: Embedder = Depends(get_embedder_dep),
+        pref_store: PreferenceStore = Depends(get_pref_store_dep),
+        session_store: SessionStore = Depends(get_session_store_dep),
+        settings: Settings = Depends(get_settings_dep),
+    ) -> ChatResponse:
+        """Run one conversational turn with strict tools and dual-tier memory."""
+        return run_chat_turn(
+            request=payload,
+            job_store=store,
+            embedder=embedder,
+            pref_store=pref_store,
+            session_store=session_store,
+            settings=settings,
+        )
+
+    @application.get("/preferences/{user_id}", response_model=UserPreferences)
+    def get_preferences(
+        user_id: str,
+        pref_store: PreferenceStore = Depends(get_pref_store_dep),
+    ) -> UserPreferences:
+        """Return saved lasting preferences for a user."""
+        return pref_store.get_preferences(user_id)
+
+    @application.put("/preferences/{user_id}", response_model=UserPreferences)
+    def put_preferences(
+        user_id: str,
+        prefs: UserPreferences,
+        pref_store: PreferenceStore = Depends(get_pref_store_dep),
+    ) -> UserPreferences:
+        """Overwrite saved lasting preferences for a user."""
+        return pref_store.save_preferences(prefs.model_copy(update={"user_id": user_id}))
+
+    @application.get("/sessions/{session_id}", response_model=list[ChatMessage])
+    def get_session_history(
+        session_id: str,
+        session_store: SessionStore = Depends(get_session_store_dep),
+    ) -> list[ChatMessage]:
+        """Return recent session messages stored in Redis or in-memory fallback."""
+        return session_store.get_history(session_id)
 
     return application
 

@@ -10,6 +10,7 @@ __pycache__/
 # Local runtime data & caches
 data/jobs.json
 data/job_embeddings.npz
+data/user_preferences.json
 data/*.db
 data/embeddings_cache/
 .cache/

@@ -1,6 +1,6 @@
 # Sift — Morning Progress Report
 
-> Updated after **Stage 3 (FastAPI Endpoints)**. Subsequent stages will append/update below as completed.
+> Updated after **Stage 4 (Chat Agent with Strict Pydantic v2 Tools & Postgres/Redis Memory)**. Subsequent stages will append/update below as completed.
 
 ## Environment Status
 - **Python**: `3.13.9` (`.venv` created inside repo)
@@ -76,3 +76,23 @@
 
 ### Failures / Untested Items
 - None for FastAPI endpoints against local JSON store (`PostgresJobStore` backend remains **UNTESTED** without Docker/Postgres).
+
+---
+
+## Stage 4 — Chat Agent & Dual-Tier Memory (DONE — tested with mock planner + local fallbacks; live Postgres/Redis/OpenAI UNTESTED)
+
+### What Was Built
+- `app/memory.py` — `PostgresPreferenceStore` (`user_preferences` table) with `JsonPreferenceStore` fallback for lasting constraints, and `RedisSessionStore` (`sift:session:{id}` with TTL) with `InMemorySessionStore` fallback for session context.
+- `app/agent.py` — Pydantic v2 strict tool schemas (`ConfigDict(strict=True, extra="forbid")`) for `search_jobs`, `get_job_details`, `save_preferences`, and `get_preferences`, plus `SiftToolExecutor`, OpenAI tool-calling client (reads `OPENAI_API_KEY` from `.env`), and deterministic `MockAgentPlanner` (`is_mock=True`) when no API key is configured.
+- `app/api.py` — Added `POST /chat`, `GET/PUT /preferences/{user_id}`, and `GET /sessions/{session_id}`.
+- `tests/test_agent.py` — 5 tests covering strict Pydantic v2 validation, cross-session preference persistence, session follow-up context, company exclusions, and FastAPI chat/memory routes.
+
+### Commands Run & Observed Results
+1. `.\.venv\Scripts\python.exe -m pytest -v` -> **47 passed in 3.67s**
+2. Live mock-agent `/chat` smoke checks against 2,049 jobs:
+   - `"Find Python backend roles at startups in India"` -> 5 results (top: Sarvam AI SDE 2/3 in Bengaluru).
+   - `"Find remote startup ML roles"` -> 5 results (Grafana Labs, Neon).
+
+### Failures / Untested Items
+- **Mock planner only**: `OPENAI_API_KEY` is unset, so agent reasoning ran with `MockAgentPlanner` (`is_mock=True`); live OpenAI tool-calling is **UNTESTED**.
+- **Redis (`RedisSessionStore`) & PostgreSQL (`PostgresPreferenceStore`) live connections**: **UNTESTED** (Docker/Redis/PostgreSQL not installed locally).

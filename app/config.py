@@ -12,8 +12,10 @@ class Settings(BaseSettings):
     database_url: str = "postgresql://sift:sift@localhost:5432/sift"
     use_json_fallback: bool = True
     jobs_json_path: Path = Path("data/jobs.json")
+    preferences_json_path: Path = Path("data/user_preferences.json")
 
     redis_url: str = "redis://localhost:6379/0"
+    session_ttl_seconds: int = 86400
 
     fetch_timeout_seconds: float = 15.0
     fetch_max_retries: int = 3
