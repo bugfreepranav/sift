@@ -1,0 +1,148 @@
+companies:
+  # Greenhouse — Startups (India & Remote prioritized)
+  - slug: druva
+    name: Druva
+    source: greenhouse
+    company_type: startup
+  - slug: grafanalabs
+    name: Grafana Labs
+    source: greenhouse
+    company_type: startup
+  - slug: vercel
+    name: Vercel
+    source: greenhouse
+    company_type: startup
+  - slug: anthropic
+    name: Anthropic
+    source: greenhouse
+    company_type: startup
+  - slug: figma
+    name: Figma
+    source: greenhouse
+    company_type: startup
+  - slug: scaleai
+    name: Scale AI
+    source: greenhouse
+    company_type: startup
+  - slug: tailscale
+    name: Tailscale
+    source: greenhouse
+    company_type: startup
+  - slug: planetscale
+    name: PlanetScale
+    source: greenhouse
+    company_type: startup
+
+  # Greenhouse — Large (India & Remote hiring)
+  - slug: gitlab
+    name: GitLab
+    source: greenhouse
+    company_type: large
+  - slug: databricks
+    name: Databricks
+    source: greenhouse
+    company_type: large
+  - slug: stripe
+    name: Stripe
+    source: greenhouse
+    company_type: large
+  - slug: mongodb
+    name: MongoDB
+    source: greenhouse
+    company_type: large
+
+  # Lever — Startups (India & Remote prioritized)
+  - slug: fampay
+    name: FamPay
+    source: lever
+    company_type: startup
+  - slug: cred
+    name: CRED
+    source: lever
+    company_type: startup
+  - slug: meesho
+    name: Meesho
+    source: lever
+    company_type: startup
+  - slug: neon
+    name: Neon
+    source: lever
+    company_type: startup
+  - slug: wealthfront
+    name: Wealthfront
+    source: lever
+    company_type: startup
+
+  # Lever — Large
+  - slug: palantir
+    name: Palantir
+    source: lever
+    company_type: large
+
+  # Ashby — Startups (India & Remote prioritized)
+  - slug: sarvam
+    name: Sarvam AI
+    source: ashby
+    company_type: startup
+  - slug: elevenlabs
+    name: ElevenLabs
+    source: ashby
+    company_type: startup
+  - slug: supabase
+    name: Supabase
+    source: ashby
+    company_type: startup
+  - slug: linear
+    name: Linear
+    source: ashby
+    company_type: startup
+  - slug: notion
+    name: Notion
+    source: ashby
+    company_type: startup
+  - slug: replit
+    name: Replit
+    source: ashby
+    company_type: startup
+  - slug: perplexity
+    name: Perplexity
+    source: ashby
+    company_type: startup
+  - slug: modal
+    name: Modal
+    source: ashby
+    company_type: startup
+  - slug: langchain
+    name: LangChain
+    source: ashby
+    company_type: startup
+  - slug: posthog
+    name: PostHog
+    source: ashby
+    company_type: startup
+  - slug: resend
+    name: Resend
+    source: ashby
+    company_type: startup
+  - slug: livekit
+    name: LiveKit
+    source: ashby
+    company_type: startup
+  - slug: sentry
+    name: Sentry
+    source: ashby
+    company_type: startup
+  - slug: render
+    name: Render
+    source: ashby
+    company_type: startup
+  - slug: triggerdev
+    name: Trigger.dev
+    source: ashby
+    company_type: startup
+
+  # Ashby — Large (Remote & India)
+  - slug: zapier
+    name: Zapier
+    source: ashby
+    company_type: large

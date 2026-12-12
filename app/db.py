@@ -1,0 +1,411 @@
+"""Storage layer for PostgreSQL (pgvector) and local JSON fallback."""
+
+import json
+import os
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+import psycopg
+from pgvector.psycopg import register_vector
+
+from app.config import Settings
+from app.models import JobRecord, utc_now
+
+POSTGRES_SCHEMA_SQL = """
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE IF NOT EXISTS jobs (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    company TEXT NOT NULL,
+    company_type TEXT NOT NULL CHECK (company_type IN ('startup', 'large')),
+    location TEXT NOT NULL,
+    remote BOOLEAN NOT NULL DEFAULT FALSE,
+    description TEXT NOT NULL DEFAULT '',
+    url TEXT NOT NULL UNIQUE,
+    source TEXT NOT NULL CHECK (source IN ('greenhouse', 'lever', 'ashby')),
+    posted_at TIMESTAMPTZ NULL,
+    first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    is_active BOOLEAN NOT NULL DEFAULT TRUE
+);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_company_source_active
+    ON jobs (company, source, is_active);
+"""
+
+_UPSERT_SQL = """
+INSERT INTO jobs (
+    title, company, company_type, location, remote,
+    description, url, source, posted_at,
+    first_seen_at, last_seen_at, is_active
+)
+VALUES (
+    %(title)s, %(company)s, %(company_type)s, %(location)s, %(remote)s,
+    %(description)s, %(url)s, %(source)s, %(posted_at)s,
+    %(now)s, %(now)s, TRUE
+)
+ON CONFLICT (url) DO UPDATE SET
+    title = EXCLUDED.title,
+    company = EXCLUDED.company,
+    company_type = EXCLUDED.company_type,
+    location = EXCLUDED.location,
+    remote = EXCLUDED.remote,
+    description = EXCLUDED.description,
+    source = EXCLUDED.source,
+    posted_at = COALESCE(EXCLUDED.posted_at, jobs.posted_at),
+    last_seen_at = EXCLUDED.last_seen_at,
+    is_active = TRUE
+RETURNING (xmax = 0) AS inserted;
+"""
+
+_DEACTIVATE_MISSING_SQL = """
+UPDATE jobs
+SET is_active = FALSE
+WHERE company = %(company)s
+  AND source = %(source)s
+  AND is_active = TRUE
+  AND NOT (url = ANY(%(active_urls)s));
+"""
+
+_DEACTIVATE_ALL_FOR_COMPANY_SQL = """
+UPDATE jobs
+SET is_active = FALSE
+WHERE company = %(company)s
+  AND source = %(source)s
+  AND is_active = TRUE;
+"""
+
+
+class JobStore(Protocol):
+    """Interface shared by PostgreSQL and local JSON job stores."""
+
+    backend_name: str
+
+    def ensure_schema(self) -> None:
+        """Create tables or backing storage if absent."""
+
+    def upsert_jobs(self, jobs: list[JobRecord], now: datetime | None = None) -> tuple[int, int]:
+        """Insert or update jobs by URL, returning (inserted, updated)."""
+
+    def mark_missing_inactive(
+        self,
+        company: str,
+        source: str,
+        active_urls: set[str],
+        now: datetime | None = None,
+    ) -> int:
+        """Mark active jobs for (company, source) absent from active_urls inactive."""
+
+    def list_jobs(self, active_only: bool = True, limit: int | None = None) -> list[JobRecord]:
+        """Return stored jobs ordered by recency/id."""
+
+    def get_job(self, job_id: int) -> JobRecord | None:
+        """Return a single job by integer ID."""
+
+    def count_active_jobs(self) -> int:
+        """Return count of active jobs in store."""
+
+
+def _deduplicate_by_url(jobs: list[JobRecord]) -> list[JobRecord]:
+    """Keep the latest occurrence of each unique job URL within a batch."""
+    seen: dict[str, JobRecord] = {}
+    for job in jobs:
+        seen[job.url] = job
+    return list(seen.values())
+
+
+class PostgresJobStore:
+    """PostgreSQL + pgvector implementation of JobStore."""
+
+    backend_name = "postgres"
+
+    def __init__(self, database_url: str) -> None:
+        self.database_url = database_url
+
+    def _connect(self, register_pgvector: bool = True) -> psycopg.Connection[Any]:
+        conn = psycopg.connect(self.database_url, connect_timeout=3)
+        if register_pgvector:
+            register_vector(conn)
+        return conn
+
+    def ensure_schema(self) -> None:
+        """Create pgvector extension, jobs table, and indexes."""
+        with self._connect(register_pgvector=False) as conn:
+            with conn.cursor() as cur:
+                cur.execute(POSTGRES_SCHEMA_SQL)
+            conn.commit()
+
+    def upsert_jobs(self, jobs: list[JobRecord], now: datetime | None = None) -> tuple[int, int]:
+        """Upsert jobs by URL while preserving first_seen_at."""
+        deduped = _deduplicate_by_url(jobs)
+        if not deduped:
+            return 0, 0
+        ts = now or utc_now()
+        inserted = 0
+        updated = 0
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                for job in deduped:
+                    cur.execute(
+                        _UPSERT_SQL,
+                        {
+                            "title": job.title,
+                            "company": job.company,
+                            "company_type": job.company_type,
+                            "location": job.location,
+                            "remote": job.remote,
+                            "description": job.description,
+                            "url": job.url,
+                            "source": job.source,
+                            "posted_at": job.posted_at,
+                            "now": ts,
+                        },
+                    )
+                    row = cur.fetchone()
+                    if row and row[0]:
+                        inserted += 1
+                    else:
+                        updated += 1
+            conn.commit()
+        return inserted, updated
+
+    def mark_missing_inactive(
+        self,
+        company: str,
+        source: str,
+        active_urls: set[str],
+        now: datetime | None = None,
+    ) -> int:
+        """Mark previously active jobs absent from a successful fetch inactive."""
+        _ = now
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                if active_urls:
+                    cur.execute(
+                        _DEACTIVATE_MISSING_SQL,
+                        {
+                            "company": company,
+                            "source": source,
+                            "active_urls": list(active_urls),
+                        },
+                    )
+                else:
+                    cur.execute(
+                        _DEACTIVATE_ALL_FOR_COMPANY_SQL,
+                        {"company": company, "source": source},
+                    )
+                count = cur.rowcount or 0
+            conn.commit()
+        return count
+
+    def list_jobs(self, active_only: bool = True, limit: int | None = None) -> list[JobRecord]:
+        """Return stored jobs from PostgreSQL."""
+        clauses = ["WHERE is_active = TRUE"] if active_only else []
+        limit_sql = f"LIMIT {int(limit)}" if limit is not None else ""
+        query = (
+            "SELECT id, title, company, company_type, location, remote, "
+            "description, url, source, posted_at, first_seen_at, last_seen_at, is_active "
+            f"FROM jobs {' '.join(clauses)} ORDER BY id DESC {limit_sql};"
+        )
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query)
+                rows = cur.fetchall()
+        return [
+            JobRecord(
+                id=row[0],
+                title=row[1],
+                company=row[2],
+                company_type=row[3],
+                location=row[4],
+                remote=row[5],
+                description=row[6],
+                url=row[7],
+                source=row[8],
+                posted_at=row[9],
+                first_seen_at=row[10],
+                last_seen_at=row[11],
+                is_active=row[12],
+            )
+            for row in rows
+        ]
+
+    def get_job(self, job_id: int) -> JobRecord | None:
+        """Fetch one job by ID from PostgreSQL."""
+        query = (
+            "SELECT id, title, company, company_type, location, remote, "
+            "description, url, source, posted_at, first_seen_at, last_seen_at, is_active "
+            "FROM jobs WHERE id = %s;"
+        )
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query, (job_id,))
+                row = cur.fetchone()
+        if not row:
+            return None
+        return JobRecord(
+            id=row[0],
+            title=row[1],
+            company=row[2],
+            company_type=row[3],
+            location=row[4],
+            remote=row[5],
+            description=row[6],
+            url=row[7],
+            source=row[8],
+            posted_at=row[9],
+            first_seen_at=row[10],
+            last_seen_at=row[11],
+            is_active=row[12],
+        )
+
+    def count_active_jobs(self) -> int:
+        """Return count of active jobs in PostgreSQL."""
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM jobs WHERE is_active = TRUE;")
+                row = cur.fetchone()
+        return int(row[0]) if row else 0
+
+
+class JsonJobStore:
+    """Atomic local JSON fallback store mirroring the PostgreSQL schema."""
+
+    backend_name = "json"
+
+    def __init__(self, path: Path) -> None:
+        self.path = Path(path)
+
+    def ensure_schema(self) -> None:
+        """Ensure parent directory and JSON file exist."""
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        if not self.path.exists():
+            self._write_raw([])
+
+    def _read_raw(self) -> list[dict[str, Any]]:
+        if not self.path.exists():
+            return []
+        text = self.path.read_text(encoding="utf-8").strip()
+        if not text:
+            return []
+        data = json.loads(text)
+        return data if isinstance(data, list) else []
+
+    def _write_raw(self, records: list[dict[str, Any]]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp_name = tempfile.mkstemp(dir=self.path.parent, suffix=".tmp")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(records, handle, indent=2, default=str)
+            os.replace(tmp_name, self.path)
+        except Exception:
+            if os.path.exists(tmp_name):
+                os.remove(tmp_name)
+            raise
+
+    def upsert_jobs(self, jobs: list[JobRecord], now: datetime | None = None) -> tuple[int, int]:
+        """Upsert jobs by unique URL into local JSON file."""
+        deduped = _deduplicate_by_url(jobs)
+        if not deduped:
+            return 0, 0
+        ts = now or utc_now()
+        raw_records = self._read_raw()
+        by_url = {item["url"]: idx for idx, item in enumerate(raw_records)}
+        next_id = max((int(item.get("id") or 0) for item in raw_records), default=0) + 1
+
+        inserted = 0
+        updated = 0
+        for job in deduped:
+            if job.url in by_url:
+                existing = raw_records[by_url[job.url]]
+                first_seen = existing.get("first_seen_at") or ts.isoformat()
+                posted = job.posted_at.isoformat() if job.posted_at else existing.get("posted_at")
+                existing.update(
+                    {
+                        "title": job.title,
+                        "company": job.company,
+                        "company_type": job.company_type,
+                        "location": job.location,
+                        "remote": job.remote,
+                        "description": job.description,
+                        "source": job.source,
+                        "posted_at": posted,
+                        "first_seen_at": first_seen,
+                        "last_seen_at": ts.isoformat(),
+                        "is_active": True,
+                    }
+                )
+                updated += 1
+            else:
+                payload = job.model_dump(mode="json")
+                payload["id"] = next_id
+                payload["first_seen_at"] = ts.isoformat()
+                payload["last_seen_at"] = ts.isoformat()
+                payload["is_active"] = True
+                next_id += 1
+                raw_records.append(payload)
+                by_url[job.url] = len(raw_records) - 1
+                inserted += 1
+
+        self._write_raw(raw_records)
+        return inserted, updated
+
+    def mark_missing_inactive(
+        self,
+        company: str,
+        source: str,
+        active_urls: set[str],
+        now: datetime | None = None,
+    ) -> int:
+        """Mark active jobs for (company, source) absent from active_urls inactive."""
+        _ = now
+        raw_records = self._read_raw()
+        deactivated = 0
+        for item in raw_records:
+            if (
+                item.get("company") == company
+                and item.get("source") == source
+                and item.get("is_active") is True
+                and item.get("url") not in active_urls
+            ):
+                item["is_active"] = False
+                deactivated += 1
+        if deactivated > 0:
+            self._write_raw(raw_records)
+        return deactivated
+
+    def list_jobs(self, active_only: bool = True, limit: int | None = None) -> list[JobRecord]:
+        """Return stored jobs from JSON file."""
+        records = [JobRecord.model_validate(item) for item in self._read_raw()]
+        if active_only:
+            records = [job for job in records if job.is_active]
+        records.sort(key=lambda job: job.id or 0, reverse=True)
+        return records[:limit] if limit is not None else records
+
+    def get_job(self, job_id: int) -> JobRecord | None:
+        """Return a single job by ID from JSON file."""
+        for item in self._read_raw():
+            if item.get("id") == job_id:
+                return JobRecord.model_validate(item)
+        return None
+
+    def count_active_jobs(self) -> int:
+        """Return count of active jobs in JSON store."""
+        return sum(1 for item in self._read_raw() if item.get("is_active") is True)
+
+
+def get_job_store(settings: Settings) -> JobStore:
+    """Return PostgreSQL store when reachable, otherwise JSON fallback if enabled."""
+    pg_store = PostgresJobStore(settings.database_url)
+    try:
+        pg_store.ensure_schema()
+        return pg_store
+    except Exception:
+        if not settings.use_json_fallback:
+            raise
+        json_store = JsonJobStore(settings.jobs_json_path)
+        json_store.ensure_schema()
+        return json_store
