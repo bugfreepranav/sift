@@ -11,7 +11,7 @@ import psycopg
 from pgvector.psycopg import register_vector
 
 from app.config import Settings
-from app.models import JobRecord, utc_now
+from app.models import JobRecord, SearchFilters, SearchResult, utc_now
 
 POSTGRES_SCHEMA_SQL = """
 CREATE EXTENSION IF NOT EXISTS vector;
@@ -29,11 +29,36 @@ CREATE TABLE IF NOT EXISTS jobs (
     posted_at TIMESTAMPTZ NULL,
     first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
-    is_active BOOLEAN NOT NULL DEFAULT TRUE
+    is_active BOOLEAN NOT NULL DEFAULT TRUE,
+    embedding vector({embedding_dim}) NULL,
+    search_tsv tsvector GENERATED ALWAYS AS (
+        setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+        setweight(to_tsvector('english', coalesce(company, '')), 'B') ||
+        setweight(to_tsvector('english', coalesce(location, '')), 'B') ||
+        setweight(to_tsvector('english', coalesce(description, '')), 'C')
+    ) STORED
 );
+
+ALTER TABLE jobs
+    ADD COLUMN IF NOT EXISTS embedding vector({embedding_dim}) NULL;
+
+ALTER TABLE jobs
+    ADD COLUMN IF NOT EXISTS search_tsv tsvector GENERATED ALWAYS AS (
+        setweight(to_tsvector('english', coalesce(title, '')), 'A') ||
+        setweight(to_tsvector('english', coalesce(company, '')), 'B') ||
+        setweight(to_tsvector('english', coalesce(location, '')), 'B') ||
+        setweight(to_tsvector('english', coalesce(description, '')), 'C')
+    ) STORED;
 
 CREATE INDEX IF NOT EXISTS idx_jobs_company_source_active
     ON jobs (company, source, is_active);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_search_tsv
+    ON jobs USING GIN (search_tsv);
+
+CREATE INDEX IF NOT EXISTS idx_jobs_embedding_hnsw
+    ON jobs USING hnsw (embedding vector_cosine_ops)
+    WITH (m = 16, ef_construction = 64);
 """
 
 _UPSERT_SQL = """
@@ -122,8 +147,9 @@ class PostgresJobStore:
 
     backend_name = "postgres"
 
-    def __init__(self, database_url: str) -> None:
+    def __init__(self, database_url: str, embedding_dim: int = 384) -> None:
         self.database_url = database_url
+        self.embedding_dim = embedding_dim
 
     def _connect(self, register_pgvector: bool = True) -> psycopg.Connection[Any]:
         conn = psycopg.connect(self.database_url, connect_timeout=3)
@@ -132,10 +158,11 @@ class PostgresJobStore:
         return conn
 
     def ensure_schema(self) -> None:
-        """Create pgvector extension, jobs table, and indexes."""
+        """Create pgvector extension, jobs table, tsvector GIN, and HNSW indexes."""
+        ddl = POSTGRES_SCHEMA_SQL.format(embedding_dim=int(self.embedding_dim))
         with self._connect(register_pgvector=False) as conn:
             with conn.cursor() as cur:
-                cur.execute(POSTGRES_SCHEMA_SQL)
+                cur.execute(ddl)
             conn.commit()
 
     def upsert_jobs(self, jobs: list[JobRecord], now: datetime | None = None) -> tuple[int, int]:
@@ -270,6 +297,215 @@ class PostgresJobStore:
                 row = cur.fetchone()
         return int(row[0]) if row else 0
 
+    def list_missing_embeddings(self) -> list[JobRecord]:
+        """Return active jobs whose embedding column is NULL."""
+        query = (
+            "SELECT id, title, company, company_type, location, remote, "
+            "description, url, source, posted_at, first_seen_at, last_seen_at, is_active "
+            "FROM jobs WHERE is_active = TRUE AND embedding IS NULL ORDER BY id DESC;"
+        )
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(query)
+                rows = cur.fetchall()
+        return [
+            JobRecord(
+                id=row[0],
+                title=row[1],
+                company=row[2],
+                company_type=row[3],
+                location=row[4],
+                remote=row[5],
+                description=row[6],
+                url=row[7],
+                source=row[8],
+                posted_at=row[9],
+                first_seen_at=row[10],
+                last_seen_at=row[11],
+                is_active=row[12],
+            )
+            for row in rows
+        ]
+
+    def save_embeddings(self, embeddings_by_url: dict[str, list[float]]) -> int:
+        """Store pgvector embeddings keyed by unique job URL."""
+        if not embeddings_by_url:
+            return 0
+        updated = 0
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                for url, vector in embeddings_by_url.items():
+                    cur.execute(
+                        "UPDATE jobs SET embedding = %s::vector WHERE url = %s;",
+                        (vector, url),
+                    )
+                    updated += cur.rowcount or 0
+            conn.commit()
+        return updated
+
+    def get_embeddings_by_ids(self, job_ids: list[int]) -> dict[int, list[float]]:
+        """Fetch stored pgvector embeddings for given job IDs."""
+        if not job_ids:
+            return {}
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "SELECT id, embedding FROM jobs WHERE id = ANY(%s) AND embedding IS NOT NULL;",
+                    (job_ids,),
+                )
+                rows = cur.fetchall()
+        return {int(row[0]): [float(x) for x in row[1]] for row in rows}
+
+    def hybrid_search(
+        self,
+        query: str,
+        query_vector: list[float] | None,
+        filters: SearchFilters | None = None,
+        limit: int = 20,
+        rrf_k: int = 60,
+    ) -> list[SearchResult]:
+        """Run tsvector + pgvector HNSW hybrid search merged with RRF."""
+        clauses = ["is_active = TRUE"]
+        params: dict[str, Any] = {
+            "query": query.strip(),
+            "query_vec": query_vector,
+            "limit": limit,
+            "candidate_limit": max(limit * 5, 100),
+            "rrf_k": rrf_k,
+        }
+        if filters:
+            if filters.remote is not None:
+                clauses.append("remote = %(remote)s")
+                params["remote"] = filters.remote
+            if filters.company_type is not None:
+                clauses.append("company_type = %(company_type)s")
+                params["company_type"] = filters.company_type
+            if filters.source is not None:
+                clauses.append("source = %(source)s")
+                params["source"] = filters.source
+            if filters.location:
+                clauses.append("location ILIKE %(location)s")
+                params["location"] = f"%{filters.location.strip()}%"
+            if filters.company:
+                clauses.append("company ILIKE %(company)s")
+                params["company"] = f"%{filters.company.strip()}%"
+
+        where_sql = " AND ".join(clauses)
+        has_text = bool(params["query"])
+        has_vec = query_vector is not None
+
+        if has_text and has_vec:
+            sql = f"""
+            WITH filtered AS (
+                SELECT id, search_tsv, embedding
+                FROM jobs
+                WHERE {where_sql}
+            ),
+            fts AS (
+                SELECT id,
+                       ROW_NUMBER() OVER (
+                           ORDER BY ts_rank_cd(search_tsv, websearch_to_tsquery('english', %(query)s)) DESC, id DESC
+                       ) AS fts_rank
+                FROM filtered
+                WHERE search_tsv @@ websearch_to_tsquery('english', %(query)s)
+                LIMIT %(candidate_limit)s
+            ),
+            vec AS (
+                SELECT id,
+                       ROW_NUMBER() OVER (
+                           ORDER BY embedding <=> %(query_vec)s::vector ASC, id DESC
+                       ) AS vec_rank
+                FROM filtered
+                WHERE embedding IS NOT NULL
+                ORDER BY embedding <=> %(query_vec)s::vector ASC
+                LIMIT %(candidate_limit)s
+            ),
+            fused AS (
+                SELECT COALESCE(fts.id, vec.id) AS id,
+                       COALESCE(1.0 / (%(rrf_k)s + fts.fts_rank), 0.0)
+                       + COALESCE(1.0 / (%(rrf_k)s + vec.vec_rank), 0.0) AS rrf_score,
+                       fts.fts_rank,
+                       vec.vec_rank
+                FROM fts
+                FULL OUTER JOIN vec ON fts.id = vec.id
+            )
+            SELECT j.id, j.title, j.company, j.company_type, j.location, j.remote,
+                   j.description, j.url, j.source, j.posted_at, j.first_seen_at,
+                   j.last_seen_at, j.is_active, fused.rrf_score, fused.fts_rank, fused.vec_rank
+            FROM fused
+            JOIN jobs j ON j.id = fused.id
+            ORDER BY fused.rrf_score DESC, j.id DESC
+            LIMIT %(limit)s;
+            """
+        elif has_vec:
+            sql = f"""
+            SELECT id, title, company, company_type, location, remote,
+                   description, url, source, posted_at, first_seen_at,
+                   last_seen_at, is_active,
+                   1.0 - (embedding <=> %(query_vec)s::vector) AS score,
+                   NULL::bigint AS fts_rank,
+                   ROW_NUMBER() OVER (ORDER BY embedding <=> %(query_vec)s::vector ASC, id DESC) AS vec_rank
+            FROM jobs
+            WHERE {where_sql} AND embedding IS NOT NULL
+            ORDER BY embedding <=> %(query_vec)s::vector ASC, id DESC
+            LIMIT %(limit)s;
+            """
+        elif has_text:
+            sql = f"""
+            SELECT id, title, company, company_type, location, remote,
+                   description, url, source, posted_at, first_seen_at,
+                   last_seen_at, is_active,
+                   ts_rank_cd(search_tsv, websearch_to_tsquery('english', %(query)s)) AS score,
+                   ROW_NUMBER() OVER (
+                       ORDER BY ts_rank_cd(search_tsv, websearch_to_tsquery('english', %(query)s)) DESC, id DESC
+                   ) AS fts_rank,
+                   NULL::bigint AS vec_rank
+            FROM jobs
+            WHERE {where_sql} AND search_tsv @@ websearch_to_tsquery('english', %(query)s)
+            ORDER BY score DESC, id DESC
+            LIMIT %(limit)s;
+            """
+        else:
+            sql = f"""
+            SELECT id, title, company, company_type, location, remote,
+                   description, url, source, posted_at, first_seen_at,
+                   last_seen_at, is_active,
+                   1.0 AS score, NULL::bigint AS fts_rank, NULL::bigint AS vec_rank
+            FROM jobs
+            WHERE {where_sql}
+            ORDER BY posted_at DESC NULLS LAST, id DESC
+            LIMIT %(limit)s;
+            """
+
+        with self._connect() as conn:
+            with conn.cursor() as cur:
+                cur.execute(sql, params)
+                rows = cur.fetchall()
+
+        return [
+            SearchResult(
+                job=JobRecord(
+                    id=row[0],
+                    title=row[1],
+                    company=row[2],
+                    company_type=row[3],
+                    location=row[4],
+                    remote=row[5],
+                    description=row[6],
+                    url=row[7],
+                    source=row[8],
+                    posted_at=row[9],
+                    first_seen_at=row[10],
+                    last_seen_at=row[11],
+                    is_active=row[12],
+                ),
+                score=float(row[13]),
+                fts_rank=int(row[14]) if row[14] is not None else None,
+                vec_rank=int(row[15]) if row[15] is not None else None,
+            )
+            for row in rows
+        ]
+
 
 class JsonJobStore:
     """Atomic local JSON fallback store mirroring the PostgreSQL schema."""
@@ -399,7 +635,10 @@ class JsonJobStore:
 
 def get_job_store(settings: Settings) -> JobStore:
     """Return PostgreSQL store when reachable, otherwise JSON fallback if enabled."""
-    pg_store = PostgresJobStore(settings.database_url)
+    pg_store = PostgresJobStore(
+        settings.database_url,
+        embedding_dim=settings.embedding_dim,
+    )
     try:
         pg_store.ensure_schema()
         return pg_store

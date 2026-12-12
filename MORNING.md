@@ -1,6 +1,6 @@
 # Sift — Morning Progress Report
 
-> Updated after **Stage 1 (Job Collection Pipeline)**. Subsequent stages will append/update below as completed.
+> Updated after **Stage 2 (Hybrid Search: tsvector + GIN, pgvector + HNSW, RRF)**. Subsequent stages will append/update below as completed.
 
 ## Environment Status
 - **Python**: `3.13.9` (`.venv` created inside repo)
@@ -38,4 +38,24 @@
 
 ### Your Next Steps (when ready to run with Docker)
 1. Install/start Docker Desktop, then run `docker compose up -d db`.
-2. Set `USE_JSON_FALLBACK=false` in `.env` and run `python -m app.ingest` to populate PostgreSQL.
+2. Set `USE_JSON_FALLBACK=false` in `.env`, run `python -m app.ingest`, and run `python -m app.embeddings` to populate PostgreSQL + pgvector.
+
+---
+
+## Stage 2 — Hybrid Search (DONE — local BGE embeddings + BM25/cosine RRF verified; Postgres tsvector/HNSW query execution UNTESTED)
+
+### What Was Built
+- `app/embeddings.py` — Free local CPU embedder (`BAAI/bge-small-en-v1.5`, 384 dims via `fastembed` / ONNX Runtime cached in `.cache/fastembed`), plus incremental `data/job_embeddings.npz` cache and `python -m app.embeddings` CLI.
+- `app/db.py` — Extended PostgreSQL DDL with `search_tsv` (`tsvector` generated column + `GIN` index), `embedding vector(384)` (`HNSW` cosine index), and `PostgresJobStore.hybrid_search` combining `ts_rank_cd` and `embedding <=> query_vec` via Reciprocal Rank Fusion (`1 / (k + rank)`, **UNTESTED** live without Postgres).
+- `app/search.py` — `reciprocal_rank_fusion`, weighted BM25 lexical scorer + cosine vector scorer for `JsonJobStore`, structured filters (`remote`, `company_type`, `source`, `location` with India/Bengaluru aliases, `company`), and unified `hybrid_search()`.
+- `tests/test_search.py` — 5 new tests covering RRF scoring, BM25 ranking, filtered hybrid search, Postgres DDL verification, and live 384-d `BAAI/bge-small-en-v1.5` embeddings.
+
+### Commands Run & Observed Results
+1. `.\.venv\Scripts\python.exe -m pytest -v` -> **38 passed in 9.81s**
+2. `.\.venv\Scripts\python.exe -m app.embeddings` -> **Indexed 2,049 jobs** locally into `data/job_embeddings.npz` using `BAAI/bge-small-en-v1.5`.
+3. Live hybrid search verification against 2,049 jobs:
+   - `"backend python distributed systems"` (`location="India"`, `company_type="startup"`) -> Top results: Sarvam AI SDE 2/3 roles in Bengaluru.
+   - `"machine learning LLM inference"` (`remote=True`) -> Top results: Perplexity Machine Learning Engineer roles.
+
+### Failures / Untested Items
+- **PostgreSQL `tsvector` + `GIN` and `pgvector` + `HNSW` live query execution**: **UNTESTED** (Docker/PostgreSQL not installed locally; DDL and parameterized queries verified statically).

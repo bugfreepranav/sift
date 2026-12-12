@@ -1,5 +1,7 @@
 beautifulsoup4==4.15.0
+fastembed==0.9.1
 httpx==0.29.0
+numpy==2.5.5
 pgvector==0.5.1
 psycopg[binary]==3.3.10
 pydantic==2.14.4

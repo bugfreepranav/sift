@@ -22,6 +22,8 @@ class Settings(BaseSettings):
 
     embedding_model: str = "BAAI/bge-small-en-v1.5"
     embedding_dim: int = 384
+    embedding_cache_dir: Path = Path(".cache/fastembed")
+    embeddings_npz_path: Path = Path("data/job_embeddings.npz")
 
     llm_provider: str = "mock"
     openai_api_key: str = ""

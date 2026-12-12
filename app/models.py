@@ -66,3 +66,24 @@ class IngestSummary(BaseModel):
     active_total: int = 0
     storage_backend: str = "json"
     errors: list[str] = Field(default_factory=list)
+
+
+class SearchFilters(BaseModel):
+    """Structured filters applied alongside hybrid search."""
+
+    remote: bool | None = None
+    company_type: CompanyType | None = None
+    source: SourceName | None = None
+    location: str | None = None
+    company: str | None = None
+
+
+class SearchResult(BaseModel):
+    """Ranked search match with RRF fusion metadata."""
+
+    job: JobRecord
+    score: float
+    fts_rank: int | None = None
+    vec_rank: int | None = None
+    personalized_score: float | None = None
+
