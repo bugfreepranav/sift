@@ -17,6 +17,15 @@ from app.memory import (
     get_session_store,
 )
 from app.models import CompanyType, JobRecord, SearchFilters, SearchResult, SourceName
+from app.personalization import (
+    EventType,
+    FeedbackEvent,
+    FeedbackStats,
+    FeedbackStore,
+    get_feedback_store,
+    personalize_query_vector,
+    summarize_feedback,
+)
 from app.search import hybrid_search, matches_filters
 
 
@@ -37,6 +46,7 @@ class SearchRequest(BaseModel):
     source: SourceName | None = None
     location: str | None = None
     company: str | None = None
+    user_id: str | None = None
     limit: int = Field(default=20, ge=1, le=100)
 
 
@@ -45,7 +55,24 @@ class SearchResponse(BaseModel):
 
     query: str
     total: int
+    personalized: bool = False
     results: list[SearchResult]
+
+
+class FeedbackRequest(BaseModel):
+    """Click, dwell, save, or dismiss event submitted from UI."""
+
+    user_id: str = Field(default="default-user", min_length=1, max_length=100)
+    job_id: int = Field(ge=1)
+    event_type: EventType
+    dwell_seconds: float = Field(default=0.0, ge=0.0, le=3600.0)
+
+
+class FeedbackListResponse(BaseModel):
+    """Recent user feedback events and profile readiness summary."""
+
+    stats: FeedbackStats
+    events: list[FeedbackEvent]
 
 
 class JobListResponse(BaseModel):
@@ -78,6 +105,48 @@ def get_pref_store_dep(settings: Settings = Depends(get_settings_dep)) -> Prefer
 def get_session_store_dep(settings: Settings = Depends(get_settings_dep)) -> SessionStore:
     """FastAPI dependency returning conversational session memory store."""
     return get_session_store(settings)
+
+
+def get_feedback_store_dep(settings: Settings = Depends(get_settings_dep)) -> FeedbackStore:
+    """FastAPI dependency returning click/dwell feedback store."""
+    return get_feedback_store(settings)
+
+
+def _execute_search(
+    q: str,
+    filters: SearchFilters,
+    limit: int,
+    user_id: str | None,
+    store: JobStore,
+    embedder: Embedder,
+    feedback_store: FeedbackStore,
+    settings: Settings,
+) -> SearchResponse:
+    cleaned = q.strip()
+    base_vec = embedder.embed_query(cleaned) if cleaned else None
+    qvec, personalized = personalize_query_vector(
+        user_id=user_id,
+        base_query_vector=base_vec,
+        job_store=store,
+        feedback_store=feedback_store,
+        embedder=embedder,
+        settings=settings,
+    )
+    results = hybrid_search(
+        query=q,
+        store=store,
+        embedder=embedder,
+        filters=filters,
+        limit=limit,
+        query_vector=qvec,
+        settings=settings,
+    )
+    return SearchResponse(
+        query=q,
+        total=len(results),
+        personalized=personalized,
+        results=results,
+    )
 
 
 def create_app() -> FastAPI:
@@ -136,12 +205,14 @@ def create_app() -> FastAPI:
         source: SourceName | None = None,
         location: str | None = None,
         company: str | None = None,
+        user_id: str | None = None,
         limit: int = Query(default=20, ge=1, le=100),
         store: JobStore = Depends(get_store_dep),
         embedder: Embedder = Depends(get_embedder_dep),
+        feedback_store: FeedbackStore = Depends(get_feedback_store_dep),
         settings: Settings = Depends(get_settings_dep),
     ) -> SearchResponse:
-        """Search active jobs using hybrid lexical + vector RRF search."""
+        """Search active jobs using hybrid lexical + vector RRF search (plus optional Rocchio)."""
         filters = SearchFilters(
             remote=remote,
             company_type=company_type,
@@ -149,21 +220,23 @@ def create_app() -> FastAPI:
             location=location,
             company=company,
         )
-        results = hybrid_search(
-            query=q,
-            store=store,
-            embedder=embedder,
+        return _execute_search(
+            q=q,
             filters=filters,
             limit=limit,
+            user_id=user_id,
+            store=store,
+            embedder=embedder,
+            feedback_store=feedback_store,
             settings=settings,
         )
-        return SearchResponse(query=q, total=len(results), results=results)
 
     @application.post("/jobs/search", response_model=SearchResponse)
     def search_jobs_post(
         payload: SearchRequest,
         store: JobStore = Depends(get_store_dep),
         embedder: Embedder = Depends(get_embedder_dep),
+        feedback_store: FeedbackStore = Depends(get_feedback_store_dep),
         settings: Settings = Depends(get_settings_dep),
     ) -> SearchResponse:
         """Search active jobs via JSON POST body."""
@@ -174,15 +247,16 @@ def create_app() -> FastAPI:
             location=payload.location,
             company=payload.company,
         )
-        results = hybrid_search(
-            query=payload.q,
-            store=store,
-            embedder=embedder,
+        return _execute_search(
+            q=payload.q,
             filters=filters,
             limit=payload.limit,
+            user_id=payload.user_id,
+            store=store,
+            embedder=embedder,
+            feedback_store=feedback_store,
             settings=settings,
         )
-        return SearchResponse(query=payload.q, total=len(results), results=results)
 
     @application.get("/jobs/{job_id}", response_model=JobRecord)
     def get_job_details(
@@ -202,6 +276,7 @@ def create_app() -> FastAPI:
         embedder: Embedder = Depends(get_embedder_dep),
         pref_store: PreferenceStore = Depends(get_pref_store_dep),
         session_store: SessionStore = Depends(get_session_store_dep),
+        feedback_store: FeedbackStore = Depends(get_feedback_store_dep),
         settings: Settings = Depends(get_settings_dep),
     ) -> ChatResponse:
         """Run one conversational turn with strict tools and dual-tier memory."""
@@ -212,6 +287,37 @@ def create_app() -> FastAPI:
             pref_store=pref_store,
             session_store=session_store,
             settings=settings,
+            feedback_store=feedback_store,
+        )
+
+    @application.post("/feedback", response_model=FeedbackStats)
+    def record_feedback(
+        payload: FeedbackRequest,
+        store: JobStore = Depends(get_store_dep),
+        feedback_store: FeedbackStore = Depends(get_feedback_store_dep),
+    ) -> FeedbackStats:
+        """Record a click, dwell-time, save, or dismiss interaction for Rocchio."""
+        if store.get_job(payload.job_id) is None:
+            raise HTTPException(status_code=404, detail=f"Job {payload.job_id} not found")
+        feedback_store.record_event(
+            FeedbackEvent(
+                user_id=payload.user_id,
+                job_id=payload.job_id,
+                event_type=payload.event_type,
+                dwell_seconds=payload.dwell_seconds,
+            )
+        )
+        return summarize_feedback(payload.user_id, feedback_store)
+
+    @application.get("/feedback/{user_id}", response_model=FeedbackListResponse)
+    def get_user_feedback(
+        user_id: str,
+        feedback_store: FeedbackStore = Depends(get_feedback_store_dep),
+    ) -> FeedbackListResponse:
+        """Return feedback summary and recent interaction events for a user."""
+        return FeedbackListResponse(
+            stats=summarize_feedback(user_id, feedback_store),
+            events=feedback_store.list_events(user_id, limit=50),
         )
 
     @application.get("/preferences/{user_id}", response_model=UserPreferences)

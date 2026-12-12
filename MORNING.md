@@ -1,6 +1,6 @@
 # Sift — Morning Progress Report
 
-> Updated after **Stage 5 (55-Case Eval Suite & GitHub Actions CI)**. Subsequent stages will append/update below as completed.
+> Updated after **Stage 6 (Rocchio Personalization from Clicks & Dwell Time)**. Subsequent stages will append/update below as completed.
 
 ## Environment Status
 - **Python**: `3.13.9` (`.venv` created inside repo)
@@ -114,3 +114,19 @@
 ### Failures / Untested Items
 - **Live LLM eval accuracy**: **UNTESTED** (`OPENAI_API_KEY` not set; eval numbers measure mock tool routing, hybrid search, strict schemas, and memory only).
 - **GitHub Actions CI remote runner**: Workflow YAML added locally; not pushed (`git push` prohibited by safety rules), so GitHub-hosted runner execution is **UNTESTED**.
+
+---
+
+## Stage 6 — Rocchio Personalization (DONE — local JSON store verified; Postgres `user_feedback` table UNTESTED)
+
+### What Was Built
+- `app/personalization.py` — Rocchio query vector updates ($q' = \alpha q + \beta D^+ - \gamma D^-$) weighted by click, save, dismiss, and log-scaled dwell time (short < 5s bounces act as negative feedback), backed by `PostgresFeedbackStore` (`user_feedback` table) + `JsonFeedbackStore` (`data/user_feedback.json`).
+- `app/api.py` & `app/agent.py` — Added `POST /feedback`, `GET /feedback/{user_id}`, and `user_id`-aware Rocchio re-ranking across `/jobs/search` and `/chat`.
+- `tests/test_personalization.py` — 4 tests verifying dwell weighting, Rocchio vector shift, FastAPI `/feedback` + personalized search integration, and Postgres DDL.
+
+### Commands Run & Observed Results
+1. `.\.venv\Scripts\python.exe -m pytest -v` -> **52 passed in 20.49s**
+2. `.\.venv\Scripts\python.exe -m evals.run_evals` -> **Mock eval: 55 / 55 passed (`pass_rate: 1.0`)**.
+
+### Failures / Untested Items
+- **PostgreSQL `user_feedback` persistence**: **UNTESTED** (Docker/PostgreSQL not installed locally).

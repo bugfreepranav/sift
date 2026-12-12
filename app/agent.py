@@ -12,6 +12,7 @@ from app.db import JobStore
 from app.embeddings import Embedder
 from app.memory import ChatMessage, PreferenceStore, SessionStore, UserPreferences
 from app.models import CompanyType, JobRecord, SearchFilters
+from app.personalization import FeedbackStore, personalize_query_vector
 from app.search import hybrid_search
 
 
@@ -143,6 +144,7 @@ class SiftToolExecutor:
         embedder: Embedder,
         pref_store: PreferenceStore,
         settings: Settings,
+        feedback_store: FeedbackStore | None = None,
         query_vector_override: list[float] | None = None,
     ) -> None:
         self.user_id = user_id
@@ -150,6 +152,7 @@ class SiftToolExecutor:
         self.embedder = embedder
         self.pref_store = pref_store
         self.settings = settings
+        self.feedback_store = feedback_store
         self.query_vector_override = query_vector_override
         self.collected_jobs: list[JobRecord] = []
         self.traces: list[ToolCallTrace] = []
@@ -170,13 +173,29 @@ class SiftToolExecutor:
                 or (prefs.preferred_locations[0] if prefs.preferred_locations else None),
                 company=args.company,
             )
+            qvec = self.query_vector_override
+            if qvec is None and self.feedback_store is not None:
+                base_qvec = (
+                    self.embedder.embed_query(args.query.strip())
+                    if args.query.strip()
+                    else None
+                )
+                qvec, _ = personalize_query_vector(
+                    user_id=self.user_id,
+                    base_query_vector=base_qvec,
+                    job_store=self.job_store,
+                    feedback_store=self.feedback_store,
+                    embedder=self.embedder,
+                    settings=self.settings,
+                )
+
             results = hybrid_search(
                 query=args.query,
                 store=self.job_store,
                 embedder=self.embedder,
                 filters=filters,
                 limit=args.limit * 2,
-                query_vector=self.query_vector_override if not args.query.strip() else None,
+                query_vector=qvec,
                 settings=self.settings,
             )
             excluded = {c.lower() for c in prefs.excluded_companies}
@@ -556,6 +575,7 @@ def run_chat_turn(
     pref_store: PreferenceStore,
     session_store: SessionStore,
     settings: Settings | None = None,
+    feedback_store: FeedbackStore | None = None,
 ) -> ChatResponse:
     """Process one conversational turn using strict tools and persistent/session memory."""
     cfg = settings or get_settings()
@@ -568,6 +588,7 @@ def run_chat_turn(
         embedder=embedder,
         pref_store=pref_store,
         settings=cfg,
+        feedback_store=feedback_store,
     )
 
     use_live_llm = cfg.llm_provider.lower() == "openai" and bool(cfg.openai_api_key.strip())

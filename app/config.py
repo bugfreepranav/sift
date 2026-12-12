@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     use_json_fallback: bool = True
     jobs_json_path: Path = Path("data/jobs.json")
     preferences_json_path: Path = Path("data/user_preferences.json")
+    feedback_json_path: Path = Path("data/user_feedback.json")
 
     redis_url: str = "redis://localhost:6379/0"
     session_ttl_seconds: int = 86400
