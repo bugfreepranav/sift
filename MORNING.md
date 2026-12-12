@@ -1,6 +1,6 @@
 # Sift — Morning Progress Report
 
-> Updated after **Stage 6 (Rocchio Personalization from Clicks & Dwell Time)**. Subsequent stages will append/update below as completed.
+> Updated after **Stage 7 (Next.js Chat & Job List Frontend)**. Final stage (Stage 8) follows.
 
 ## Environment Status
 - **Python**: `3.13.9` (`.venv` created inside repo)
@@ -130,3 +130,21 @@
 
 ### Failures / Untested Items
 - **PostgreSQL `user_feedback` persistence**: **UNTESTED** (Docker/PostgreSQL not installed locally).
+
+---
+
+## Stage 7 — Next.js Chat & Job List Page (DONE — `next build` & `tsc --noEmit` verified; live browser E2E against running servers UNTESTED)
+
+### What Was Built
+- `frontend/package.json` — Pinned exact Next.js `16.5.1`, React `19.3.1`, React-DOM `19.3.1`, and TypeScript `5.9.3` versions (`package-lock.json` generated).
+- `frontend/next.config.mjs` — Configured `output: "standalone"` for containerized deployment.
+- `frontend/app/page.tsx`, `layout.tsx`, `globals.css`, `types.ts` — Interactive two-pane UI with job agent chat (showing saved constraints and explicit `Mock LLM Mode` badge), hybrid search + filters, job detail modal, and click/dwell/like/dismiss telemetry wired to `POST /feedback`.
+- `.github/workflows/ci.yml` — Added `frontend-build` job (`npm ci`, `npm run build`, `npm run typecheck`).
+
+### Commands Run & Observed Results
+1. `Set-Location frontend; npm install` -> Added 28 packages, 0 vulnerabilities.
+2. `npm run build` -> **Compiled and prerendered cleanly (`Next.js 16.5.1 Turbopack`, `/` static route)**.
+3. `npm run typecheck` (`tsc --noEmit`) -> **0 errors**.
+
+### Failures / Untested Items
+- **Interactive browser UI rendering & live fetch against Uvicorn**: **UNTESTED** (static production build and TypeScript check passed; interactive browser session was not launched).

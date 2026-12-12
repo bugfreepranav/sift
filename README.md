@@ -16,6 +16,7 @@ Sift is a tech job-matching platform prioritising startups and India/remote engi
 - `app/personalization.py` — Rocchio relevance feedback from clicks, saves, dismissals, and dwell time.
 - `app/api.py` — FastAPI server exposing `/health`, `/jobs`, `/jobs/search`, `/jobs/{job_id}`, `/chat`, `/preferences/{user_id}`, `/sessions/{session_id}`, and `/feedback`.
 - `evals/` (`cases.py`, `run_evals.py`) & `.github/workflows/ci.yml` — 55-case eval suite (labeled as mock when no LLM key is set) and CI workflow.
+- `frontend/` — Next.js App Router chat + hybrid job search UI with click/dwell feedback.
 - `app/ingest.py` — Ingestion CLI (`python -m app.ingest`).
 - `config/companies.yaml` — Live-verified company boards across Greenhouse, Lever, and Ashby.
 - `tests/` — Unit and pipeline tests with saved sample API payloads.
