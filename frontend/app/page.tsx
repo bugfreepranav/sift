@@ -45,8 +45,22 @@ export default function HomePage() {
   const [fbStats, setFbStats] = useState<FeedbackStats | null>(null);
   const [selectedJob, setSelectedJob] = useState<JobRecord | null>(null);
   const openedAtRef = useRef<number | null>(null);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const searchSeqRef = useRef(0);
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isFirstLoadRef = useRef(true);
+  const hasUsedChatRef = useRef(false);
 
   const fetchSearch = useCallback(async () => {
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    searchAbortRef.current?.abort();
+    const controller = new AbortController();
+    searchAbortRef.current = controller;
+    const seq = ++searchSeqRef.current;
+
     setLoadingJobs(true);
     setErrorMsg(null);
     try {
@@ -59,17 +73,29 @@ export default function HomePage() {
       if (companyType) params.set("company_type", companyType);
       if (remoteOnly) params.set("remote", "true");
 
-      const res = await fetch(`${API_BASE}/jobs/search?${params.toString()}`);
+      const res = await fetch(`${API_BASE}/jobs/search?${params.toString()}`, {
+        signal: controller.signal,
+      });
       if (!res.ok) throw new Error(`Search failed (${res.status})`);
       const data: SearchResponse = await res.json();
+      if (controller.signal.aborted || seq !== searchSeqRef.current) return;
       setJobs(data.results.map((item) => item.job));
       setPersonalized(data.personalized);
     } catch (err) {
+      if (
+        (err instanceof DOMException && err.name === "AbortError") ||
+        controller.signal.aborted ||
+        seq !== searchSeqRef.current
+      ) {
+        return;
+      }
       setErrorMsg(
         err instanceof Error ? err.message : "Failed to reach Sift API",
       );
     } finally {
-      setLoadingJobs(false);
+      if (seq === searchSeqRef.current) {
+        setLoadingJobs(false);
+      }
     }
   }, [query, location, companyType, remoteOnly]);
 
@@ -90,9 +116,30 @@ export default function HomePage() {
   }, []);
 
   useEffect(() => {
-    void fetchSearch();
     void loadMetadata();
-  }, [fetchSearch, loadMetadata]);
+    return () => {
+      searchAbortRef.current?.abort();
+    };
+  }, [loadMetadata]);
+
+  useEffect(() => {
+    if (isFirstLoadRef.current) {
+      isFirstLoadRef.current = false;
+      void fetchSearch();
+      return;
+    }
+    debounceTimerRef.current = setTimeout(() => {
+      debounceTimerRef.current = null;
+      void fetchSearch();
+    }, 300);
+
+    return () => {
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+    };
+  }, [fetchSearch]);
 
   const sendFeedback = async (
     jobId: number,
@@ -147,6 +194,14 @@ export default function HomePage() {
     const text = chatInput.trim();
     if (!text || sendingChat) return;
 
+    hasUsedChatRef.current = true;
+    if (debounceTimerRef.current !== null) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+    searchAbortRef.current?.abort();
+    const chatSeq = ++searchSeqRef.current;
+
     setMessages((prev) => [...prev, { role: "user", content: text }]);
     setChatInput("");
     setSendingChat(true);
@@ -169,7 +224,15 @@ export default function HomePage() {
         { role: "assistant", content: data.reply, isMock: data.is_mock },
       ]);
       setPrefs(data.preferences);
-      if (data.jobs.length > 0) {
+      const ranChatSearch = data.tool_calls.some(
+        (tc) => tc.name === "search_jobs",
+      );
+      if (
+        hasUsedChatRef.current &&
+        chatSeq === searchSeqRef.current &&
+        ranChatSearch &&
+        data.jobs.length > 0
+      ) {
         setJobs(data.jobs);
       }
     } catch (err) {
