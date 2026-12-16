@@ -95,54 +95,79 @@ def reciprocal_rank_fusion(
     return scored
 
 
+def _field_bm25(
+    counts: Counter[str],
+    doc_len: int,
+    avgdl: float,
+    df: Counter[str],
+    n_docs: int,
+    query_terms: list[str],
+    k1: float = 1.5,
+    b: float = 0.4,
+) -> float:
+    """Compute BM25 score for a single document field."""
+    if doc_len == 0:
+        return 0.0
+    score = 0.0
+    norm = 1.0 - b + b * (doc_len / max(avgdl, 1.0))
+    for term in query_terms:
+        tf = counts[term]
+        if tf == 0:
+            continue
+        idf = math.log(1.0 + (n_docs - df[term] + 0.5) / (df[term] + 0.5))
+        score += idf * ((tf * (k1 + 1.0)) / (tf + k1 * norm))
+    return score
+
+
 def lexical_search_jobs(
     jobs: list[JobRecord],
     query: str,
     limit: int = 100,
 ) -> dict[int, int]:
-    """Rank jobs by weighted BM25 over title, company, location, and description."""
+    """Rank jobs by field-weighted BM25 over title (4x), metadata, and full description."""
     query_terms = list(dict.fromkeys(tokenize(query)))
     if not query_terms or not jobs:
         return {}
 
-    doc_tokens: list[tuple[int, Counter[str], int]] = []
-    df: Counter[str] = Counter()
-    total_len = 0
+    field_docs: list[tuple[int, Counter[str], int, Counter[str], int, Counter[str], int]] = []
+    df_all: Counter[str] = Counter()
+    total_title_len = 0
+    total_meta_len = 0
+    total_desc_len = 0
 
     for job in jobs:
         if job.id is None:
             continue
-        title_tokens = tokenize(job.title) * 3
-        company_tokens = tokenize(job.company) * 2
-        location_tokens = tokenize(job.location) * 2
-        desc_tokens = tokenize(job.description[:2500])
-        combined = title_tokens + company_tokens + location_tokens + desc_tokens
-        counts = Counter(combined)
-        doc_len = len(combined)
-        total_len += doc_len
-        doc_tokens.append((job.id, counts, doc_len))
+        t_toks = tokenize(job.title)
+        m_toks = tokenize(f"{job.company} {job.location}")
+        d_toks = tokenize(job.description)
+        t_counts = Counter(t_toks)
+        m_counts = Counter(m_toks)
+        d_counts = Counter(d_toks)
+        t_len, m_len, d_len = len(t_toks), len(m_toks), len(d_toks)
+        total_title_len += t_len
+        total_meta_len += m_len
+        total_desc_len += d_len
+        field_docs.append((job.id, t_counts, t_len, m_counts, m_len, d_counts, d_len))
         for term in query_terms:
-            if counts[term] > 0:
-                df[term] += 1
+            if t_counts[term] > 0 or m_counts[term] > 0 or d_counts[term] > 0:
+                df_all[term] += 1
 
-    if not doc_tokens:
+    if not field_docs:
         return {}
 
-    n_docs = len(doc_tokens)
-    avgdl = max(total_len / n_docs, 1.0)
-    k1 = 1.5
-    b = 0.75
+    n_docs = len(field_docs)
+    avg_title = max(total_title_len / n_docs, 1.0)
+    avg_meta = max(total_meta_len / n_docs, 1.0)
+    avg_desc = max(total_desc_len / n_docs, 1.0)
 
     scores: list[tuple[int, float]] = []
-    for job_id, counts, doc_len in doc_tokens:
-        score = 0.0
-        for term in query_terms:
-            tf = counts[term]
-            if tf == 0:
-                continue
-            idf = math.log(1.0 + (n_docs - df[term] + 0.5) / (df[term] + 0.5))
-            denom = tf + k1 * (1.0 - b + b * (doc_len / avgdl))
-            score += idf * ((tf * (k1 + 1.0)) / denom)
+    for job_id, t_counts, t_len, m_counts, m_len, d_counts, d_len in field_docs:
+        score = (
+            4.0 * _field_bm25(t_counts, t_len, avg_title, df_all, n_docs, query_terms, b=0.5)
+            + 1.5 * _field_bm25(m_counts, m_len, avg_meta, df_all, n_docs, query_terms, b=0.4)
+            + 1.0 * _field_bm25(d_counts, d_len, avg_desc, df_all, n_docs, query_terms, b=0.35)
+        )
         if score > 0.0:
             scores.append((job_id, score))
 
