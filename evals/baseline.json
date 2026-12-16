@@ -1,0 +1,1065 @@
+{
+  "k": 10,
+  "rrf_k": 60,
+  "apply_current_filter": false,
+  "num_queries": 12,
+  "average_precision_at_10": 0.85,
+  "queries": [
+    {
+      "query": "python backend",
+      "hits": 9,
+      "k": 10,
+      "precision_at_10": 0.9,
+      "top_titles": [
+        {
+          "id": 1778,
+          "title": "SDK Engineer - Python",
+          "company": "Supabase",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 1
+        },
+        {
+          "id": 539,
+          "title": "Backend Engineer (Python),AI Engineering: Agent Foundations",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": 5
+        },
+        {
+          "id": 1865,
+          "title": "Member of Technical Staff (Backend Software Engineer, Search Crawler)",
+          "company": "Perplexity",
+          "relevant": true,
+          "fts_rank": 4,
+          "vec_rank": 2
+        },
+        {
+          "id": 540,
+          "title": "Backend Engineer (Ruby), AI Engineering: AI Catalog",
+          "company": "GitLab",
+          "relevant": false,
+          "fts_rank": 8,
+          "vec_rank": 3
+        },
+        {
+          "id": 1348,
+          "title": "Senior Software Engineer",
+          "company": "MongoDB",
+          "relevant": true,
+          "fts_rank": 7,
+          "vec_rank": 24
+        },
+        {
+          "id": 555,
+          "title": "Intermediate Backend Engineer",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 46,
+          "vec_rank": 4
+        },
+        {
+          "id": 577,
+          "title": "Senior Backend Engineer",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 41,
+          "vec_rank": 10
+        },
+        {
+          "id": 87,
+          "title": "Software Engineer, Runtimes",
+          "company": "Vercel",
+          "relevant": true,
+          "fts_rank": 5,
+          "vec_rank": 57
+        },
+        {
+          "id": 556,
+          "title": "Intermediate Backend Engineer",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 44,
+          "vec_rank": 13
+        },
+        {
+          "id": 1502,
+          "title": "Backend Software Engineer - Data Connectors",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 11,
+          "vec_rank": 56
+        }
+      ]
+    },
+    {
+      "query": "machine learning engineer",
+      "hits": 10,
+      "k": 10,
+      "precision_at_10": 1.0,
+      "top_titles": [
+        {
+          "id": 454,
+          "title": "Machine Learning Engineer, Public Sector",
+          "company": "Scale AI",
+          "relevant": true,
+          "fts_rank": 4,
+          "vec_rank": 2
+        },
+        {
+          "id": 1164,
+          "title": "PhD Machine Learning Engineer, Intern",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 2,
+          "vec_rank": 9
+        },
+        {
+          "id": 1163,
+          "title": "PhD Machine Learning Engineer, Intern",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": 11
+        },
+        {
+          "id": 480,
+          "title": "Senior Machine Learning Engineer, Public Sector",
+          "company": "Scale AI",
+          "relevant": true,
+          "fts_rank": 9,
+          "vec_rank": 3
+        },
+        {
+          "id": 1903,
+          "title": "Member of Technical Staff (Machine Learning Engineer, Ranking Quality - Search)",
+          "company": "Perplexity",
+          "relevant": true,
+          "fts_rank": 6,
+          "vec_rank": 7
+        },
+        {
+          "id": 504,
+          "title": "Staff Machine Learning Engineer, Public Sector",
+          "company": "Scale AI",
+          "relevant": true,
+          "fts_rank": 14,
+          "vec_rank": 1
+        },
+        {
+          "id": 430,
+          "title": "Software Engineer - Machine Learning",
+          "company": "Figma",
+          "relevant": true,
+          "fts_rank": 12,
+          "vec_rank": 4
+        },
+        {
+          "id": 1154,
+          "title": "Master's Machine Learning Engineer, Intern",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 5,
+          "vec_rank": 18
+        },
+        {
+          "id": 1155,
+          "title": "Master's Machine Learning Engineer, Intern",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 22
+        },
+        {
+          "id": 1879,
+          "title": "Internship - Search Machine Learning Engineer",
+          "company": "Perplexity",
+          "relevant": true,
+          "fts_rank": 10,
+          "vec_rank": 15
+        }
+      ]
+    },
+    {
+      "query": "react frontend",
+      "hits": 6,
+      "k": 10,
+      "precision_at_10": 0.6,
+      "top_titles": [
+        {
+          "id": 1881,
+          "title": "Member of Technical Staff (Software Engineer, Design System)",
+          "company": "Perplexity",
+          "relevant": false,
+          "fts_rank": 7,
+          "vec_rank": 1
+        },
+        {
+          "id": 1634,
+          "title": "Software Engineer - Frontend Developer Productivity",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 6,
+          "vec_rank": 12
+        },
+        {
+          "id": 1773,
+          "title": "Developer Relations Engineer",
+          "company": "Supabase",
+          "relevant": false,
+          "fts_rank": 23,
+          "vec_rank": 2
+        },
+        {
+          "id": 681,
+          "title": "Engineering Manager - UI Platform",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 8,
+          "vec_rank": 23
+        },
+        {
+          "id": 1969,
+          "title": "Senior Frontend Engineer, AI Observability & Evals Platform",
+          "company": "LangChain",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 32
+        },
+        {
+          "id": 1117,
+          "title": "Frontend Engineer, UI Platform",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 19,
+          "vec_rank": 17
+        },
+        {
+          "id": 1002,
+          "title": "Staff Fullstack Engineer",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 20,
+          "vec_rank": 25
+        },
+        {
+          "id": 933,
+          "title": "Sr Software Engineer - Agentic Applications (Full Stack)",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": 75
+        },
+        {
+          "id": 1865,
+          "title": "Member of Technical Staff (Backend Software Engineer, Search Crawler)",
+          "company": "Perplexity",
+          "relevant": false,
+          "fts_rank": 48,
+          "vec_rank": 18
+        },
+        {
+          "id": 2012,
+          "title": "Software Engineer, Trust & Safety",
+          "company": "Resend",
+          "relevant": false,
+          "fts_rank": 26,
+          "vec_rank": 52
+        }
+      ]
+    },
+    {
+      "query": "devops kubernetes",
+      "hits": 10,
+      "k": 10,
+      "precision_at_10": 1.0,
+      "top_titles": [
+        {
+          "id": 1877,
+          "title": "Member of Technical Staff (Search Core DevOps Engineer)",
+          "company": "Perplexity",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": 6
+        },
+        {
+          "id": 1427,
+          "title": "Software Engineer 3, Kubernetes",
+          "company": "MongoDB",
+          "relevant": true,
+          "fts_rank": 5,
+          "vec_rank": 2
+        },
+        {
+          "id": 1493,
+          "title": "Software Development Engineer III DevOps",
+          "company": "Meesho",
+          "relevant": true,
+          "fts_rank": 6,
+          "vec_rank": 7
+        },
+        {
+          "id": 439,
+          "title": "DevOps Engineer, Infrastructure & Security",
+          "company": "Scale AI",
+          "relevant": true,
+          "fts_rank": 7,
+          "vec_rank": 8
+        },
+        {
+          "id": 1512,
+          "title": "DevOps Engineer",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 4,
+          "vec_rank": 12
+        },
+        {
+          "id": 438,
+          "title": "DevOps Engineer, GPS",
+          "company": "Scale AI",
+          "relevant": true,
+          "fts_rank": 2,
+          "vec_rank": 17
+        },
+        {
+          "id": 1428,
+          "title": "Software Engineer 3, Kubernetes Platform",
+          "company": "MongoDB",
+          "relevant": true,
+          "fts_rank": 19,
+          "vec_rank": 1
+        },
+        {
+          "id": 1511,
+          "title": "DevOps Engineer",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 19
+        },
+        {
+          "id": 1499,
+          "title": "Software Engineer \u2013 DevOps Platform",
+          "company": "Wealthfront",
+          "relevant": true,
+          "fts_rank": 8,
+          "vec_rank": 13
+        },
+        {
+          "id": 1342,
+          "title": "Senior Site Reliability Engineer, Agent Engine",
+          "company": "MongoDB",
+          "relevant": true,
+          "fts_rank": 21,
+          "vec_rank": 10
+        }
+      ]
+    },
+    {
+      "query": "data engineer sql",
+      "hits": 5,
+      "k": 10,
+      "precision_at_10": 0.5,
+      "top_titles": [
+        {
+          "id": 1038,
+          "title": "Staff Software Engineer - Distributed Data Systems",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 6
+        },
+        {
+          "id": 678,
+          "title": "Engineering Manager - Databricks SQL Control Plane",
+          "company": "Databricks",
+          "relevant": false,
+          "fts_rank": 1,
+          "vec_rank": 9
+        },
+        {
+          "id": 761,
+          "title": "Senior Software Engineer - Distributed Data Systems",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 4,
+          "vec_rank": 12
+        },
+        {
+          "id": 763,
+          "title": "Senior Software Engineer - Distributed Data Systems",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 5,
+          "vec_rank": 14
+        },
+        {
+          "id": 762,
+          "title": "Senior Software Engineer - Distributed Data Systems",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 6,
+          "vec_rank": 13
+        },
+        {
+          "id": 1466,
+          "title": "Technical Services Engineer",
+          "company": "MongoDB",
+          "relevant": false,
+          "fts_rank": 11,
+          "vec_rank": 46
+        },
+        {
+          "id": 1461,
+          "title": "Technical Services Engineer",
+          "company": "MongoDB",
+          "relevant": false,
+          "fts_rank": 12,
+          "vec_rank": 60
+        },
+        {
+          "id": 986,
+          "title": "Sr. Staff Software Engineer \u2014 Observability, Insights & Governance",
+          "company": "Databricks",
+          "relevant": false,
+          "fts_rank": 9,
+          "vec_rank": 80
+        },
+        {
+          "id": 883,
+          "title": "Specialist Solutions Architect - Data Engineering (Digital Native Business)",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 14,
+          "vec_rank": 67
+        },
+        {
+          "id": 1449,
+          "title": "Staff Engineer",
+          "company": "MongoDB",
+          "relevant": false,
+          "fts_rank": 28,
+          "vec_rank": 41
+        }
+      ]
+    },
+    {
+      "query": "android developer",
+      "hits": 9,
+      "k": 10,
+      "precision_at_10": 0.9,
+      "top_titles": [
+        {
+          "id": 1074,
+          "title": "Android Engineer, Terminal, US",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": 8
+        },
+        {
+          "id": 1821,
+          "title": "Software Engineer, Mobile Core (Android)",
+          "company": "Notion",
+          "relevant": true,
+          "fts_rank": 7,
+          "vec_rank": 2
+        },
+        {
+          "id": 310,
+          "title": "Staff Software Engineer, Android",
+          "company": "Anthropic",
+          "relevant": true,
+          "fts_rank": 6,
+          "vec_rank": 3
+        },
+        {
+          "id": 1896,
+          "title": "Member of Technical Staff (Android Engineer, Computer Growth)",
+          "company": "Perplexity",
+          "relevant": true,
+          "fts_rank": 8,
+          "vec_rank": 5
+        },
+        {
+          "id": 1265,
+          "title": "Staff Software Engineer, Mobile Development Productivity",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 15,
+          "vec_rank": 1
+        },
+        {
+          "id": 1071,
+          "title": "Android BSP Engineer",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 5,
+          "vec_rank": 12
+        },
+        {
+          "id": 1737,
+          "title": "Android Engineer - Creative App",
+          "company": "ElevenLabs",
+          "relevant": true,
+          "fts_rank": 12,
+          "vec_rank": 6
+        },
+        {
+          "id": 1072,
+          "title": "Android Engineer, Identity",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 2,
+          "vec_rank": 19
+        },
+        {
+          "id": 1073,
+          "title": "Android Engineer, Terminal - CA",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 4,
+          "vec_rank": 24
+        },
+        {
+          "id": 1773,
+          "title": "Developer Relations Engineer",
+          "company": "Supabase",
+          "relevant": false,
+          "fts_rank": 44,
+          "vec_rank": 4
+        }
+      ]
+    },
+    {
+      "query": "ios swift developer",
+      "hits": 4,
+      "k": 10,
+      "precision_at_10": 0.4,
+      "top_titles": [
+        {
+          "id": 1829,
+          "title": "Software Engineering Intern, iOS (Summer 2027)",
+          "company": "Notion",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 3
+        },
+        {
+          "id": 1498,
+          "title": "iOS Engineer",
+          "company": "Wealthfront",
+          "relevant": true,
+          "fts_rank": 4,
+          "vec_rank": 21
+        },
+        {
+          "id": 1265,
+          "title": "Staff Software Engineer, Mobile Development Productivity",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 10,
+          "vec_rank": 18
+        },
+        {
+          "id": 2031,
+          "title": "Staff Developer Advocate \u2013 Content",
+          "company": "LiveKit",
+          "relevant": false,
+          "fts_rank": 72,
+          "vec_rank": 1
+        },
+        {
+          "id": 1772,
+          "title": "Developer Relations Engineer (New York, NY)",
+          "company": "Supabase",
+          "relevant": false,
+          "fts_rank": 59,
+          "vec_rank": 6
+        },
+        {
+          "id": 2029,
+          "title": "Senior Product Designer, Developer Platform",
+          "company": "LiveKit",
+          "relevant": false,
+          "fts_rank": 81,
+          "vec_rank": 2
+        },
+        {
+          "id": 1150,
+          "title": "iOS Engineer, Identity",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 2,
+          "vec_rank": 94
+        },
+        {
+          "id": 1774,
+          "title": "Developer Relations Engineer (London, UK)",
+          "company": "Supabase",
+          "relevant": false,
+          "fts_rank": 56,
+          "vec_rank": 14
+        },
+        {
+          "id": 2024,
+          "title": "Senior Developer Advocate, Social",
+          "company": "LiveKit",
+          "relevant": false,
+          "fts_rank": 60,
+          "vec_rank": 22
+        },
+        {
+          "id": 2016,
+          "title": "Software Engineer, Agents",
+          "company": "LiveKit",
+          "relevant": false,
+          "fts_rank": 84,
+          "vec_rank": 16
+        }
+      ]
+    },
+    {
+      "query": "security engineer",
+      "hits": 10,
+      "k": 10,
+      "precision_at_10": 1.0,
+      "top_titles": [
+        {
+          "id": 468,
+          "title": "Security Engineer, Product Security",
+          "company": "Scale AI",
+          "relevant": true,
+          "fts_rank": 4,
+          "vec_rank": 1
+        },
+        {
+          "id": 467,
+          "title": "Security Engineer, Infrastructure",
+          "company": "Scale AI",
+          "relevant": true,
+          "fts_rank": 8,
+          "vec_rank": 2
+        },
+        {
+          "id": 1576,
+          "title": "Information Security Engineer - Infrastructure Security",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 7
+        },
+        {
+          "id": 1577,
+          "title": "Information Security Engineer - Infrastructure Security",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 2,
+          "vec_rank": 9
+        },
+        {
+          "id": 73,
+          "title": "Security Engineer, Cloud",
+          "company": "Vercel",
+          "relevant": true,
+          "fts_rank": 13,
+          "vec_rank": 3
+        },
+        {
+          "id": 1578,
+          "title": "Information Security Engineer - Infrastructure Security",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": 18
+        },
+        {
+          "id": 416,
+          "title": "Security Engineer",
+          "company": "Figma",
+          "relevant": true,
+          "fts_rank": 7,
+          "vec_rank": 11
+        },
+        {
+          "id": 980,
+          "title": "Sr. Staff Security Software Engineer - Agentic Security Engineering",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 10,
+          "vec_rank": 13
+        },
+        {
+          "id": 931,
+          "title": "Sr. Security Engineer, Enterprise Security",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 5,
+          "vec_rank": 26
+        },
+        {
+          "id": 1860,
+          "title": "Member of Technical Staff (Software Engineer, Cybersecurity Products)",
+          "company": "Perplexity",
+          "relevant": true,
+          "fts_rank": 15,
+          "vec_rank": 15
+        }
+      ]
+    },
+    {
+      "query": "site reliability engineer",
+      "hits": 10,
+      "k": 10,
+      "precision_at_10": 1.0,
+      "top_titles": [
+        {
+          "id": 490,
+          "title": "Site Reliability Engineer, AI Systems",
+          "company": "Scale AI",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": 2
+        },
+        {
+          "id": 913,
+          "title": "Sr. IT Site Reliability Software Engineer",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 7,
+          "vec_rank": 1
+        },
+        {
+          "id": 1615,
+          "title": "Site Reliability Engineer - US Government",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 5,
+          "vec_rank": 3
+        },
+        {
+          "id": 1527,
+          "title": "Forward Deployed Site Reliability Engineer - US Government",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 6,
+          "vec_rank": 5
+        },
+        {
+          "id": 611,
+          "title": "Site Reliability Engineer, Infrastructure Platforms \u2014 UK (Intermediate to Senior Staff)",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 4,
+          "vec_rank": 12
+        },
+        {
+          "id": 1409,
+          "title": "Site Reliability Engineer (Senior or Staff), Atlas",
+          "company": "MongoDB",
+          "relevant": true,
+          "fts_rank": 13,
+          "vec_rank": 4
+        },
+        {
+          "id": 610,
+          "title": "Site Reliability Engineer, Infrastructure Platforms \u2014(Intermediate to Staff)",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 2,
+          "vec_rank": 17
+        },
+        {
+          "id": 1408,
+          "title": "Site Reliability Engineer 3",
+          "company": "MongoDB",
+          "relevant": true,
+          "fts_rank": 11,
+          "vec_rank": 8
+        },
+        {
+          "id": 1616,
+          "title": "Site Reliability Operations Analyst",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 16,
+          "vec_rank": 6
+        },
+        {
+          "id": 609,
+          "title": "Site Reliability Engineer, Infrastructure Platforms (Intermediate to Staff)",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 23
+        }
+      ]
+    },
+    {
+      "query": "full stack typescript",
+      "hits": 10,
+      "k": 10,
+      "precision_at_10": 1.0,
+      "top_titles": [
+        {
+          "id": 552,
+          "title": "Fullstack Engineer (Typescript), AI Engineering: Duo Client SDK",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 13,
+          "vec_rank": 2
+        },
+        {
+          "id": 933,
+          "title": "Sr Software Engineer - Agentic Applications (Full Stack)",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 18,
+          "vec_rank": 1
+        },
+        {
+          "id": 1793,
+          "title": "Senior / Staff Fullstack Engineer",
+          "company": "Linear",
+          "relevant": true,
+          "fts_rank": 7,
+          "vec_rank": 34
+        },
+        {
+          "id": 1355,
+          "title": "Senior Software Engineer, AI Framework Integrations",
+          "company": "MongoDB",
+          "relevant": true,
+          "fts_rank": 66,
+          "vec_rank": 11
+        },
+        {
+          "id": 1573,
+          "title": "Full Stack Software Engineer - Application Development",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 22,
+          "vec_rank": 47
+        },
+        {
+          "id": 1572,
+          "title": "Full Stack Software Engineer - Application Development",
+          "company": "Palantir",
+          "relevant": true,
+          "fts_rank": 21,
+          "vec_rank": 50
+        },
+        {
+          "id": 766,
+          "title": "Senior Software Engineer - Fullstack",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 49,
+          "vec_rank": 26
+        },
+        {
+          "id": 1794,
+          "title": "Senior / Staff Fullstack Engineer",
+          "company": "Linear",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": null
+        },
+        {
+          "id": 1841,
+          "title": "Senior Software Engineer, Replit Cloud",
+          "company": "Replit",
+          "relevant": true,
+          "fts_rank": 2,
+          "vec_rank": null
+        },
+        {
+          "id": 1797,
+          "title": "Product Engineer",
+          "company": "Linear",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": null
+        }
+      ]
+    },
+    {
+      "query": "distributed systems engineer",
+      "hits": 9,
+      "k": 10,
+      "precision_at_10": 0.9,
+      "top_titles": [
+        {
+          "id": 425,
+          "title": "Software Engineer - Distributed Systems",
+          "company": "Figma",
+          "relevant": true,
+          "fts_rank": 5,
+          "vec_rank": 1
+        },
+        {
+          "id": 809,
+          "title": "Software Engineer - Distributed Data Systems",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 12,
+          "vec_rank": 4
+        },
+        {
+          "id": 234,
+          "title": "Research Engineer / Performance Engineer, RL Distributed Systems",
+          "company": "Anthropic",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 14
+        },
+        {
+          "id": 1035,
+          "title": "Staff Software Engineer - Distributed Data Systems",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 13,
+          "vec_rank": 5
+        },
+        {
+          "id": 764,
+          "title": "Senior Software Engineer - Distributed Data Systems",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 14,
+          "vec_rank": 7
+        },
+        {
+          "id": 328,
+          "title": "Staff+ Software Engineer, Distributed Systems",
+          "company": "Anthropic",
+          "relevant": true,
+          "fts_rank": 9,
+          "vec_rank": 15
+        },
+        {
+          "id": 2020,
+          "title": "Senior Software Engineer, Distributed Systems",
+          "company": "LiveKit",
+          "relevant": true,
+          "fts_rank": 2,
+          "vec_rank": 36
+        },
+        {
+          "id": 1431,
+          "title": "Software Engineer, Cluster Scalability",
+          "company": "MongoDB",
+          "relevant": false,
+          "fts_rank": 22,
+          "vec_rank": 10
+        },
+        {
+          "id": 761,
+          "title": "Senior Software Engineer - Distributed Data Systems",
+          "company": "Databricks",
+          "relevant": true,
+          "fts_rank": 32,
+          "vec_rank": 8
+        },
+        {
+          "id": 2026,
+          "title": "Staff Software Engineer, Distributed Systems",
+          "company": "LiveKit",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": 52
+        }
+      ]
+    },
+    {
+      "query": "data scientist analytics",
+      "hits": 10,
+      "k": 10,
+      "precision_at_10": 1.0,
+      "top_titles": [
+        {
+          "id": 1875,
+          "title": "Member of Data Staff (Data Scientist)",
+          "company": "Perplexity",
+          "relevant": true,
+          "fts_rank": 3,
+          "vec_rank": 3
+        },
+        {
+          "id": 1481,
+          "title": "Data Scientist III",
+          "company": "Meesho",
+          "relevant": true,
+          "fts_rank": 4,
+          "vec_rank": 4
+        },
+        {
+          "id": 1243,
+          "title": "Staff Data Scientist, Fraud",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 7,
+          "vec_rank": 2
+        },
+        {
+          "id": 543,
+          "title": "Data Scientist, Enterprise Analytics",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 1,
+          "vec_rank": 11
+        },
+        {
+          "id": 1485,
+          "title": "Principal Data Scientist",
+          "company": "Meesho",
+          "relevant": true,
+          "fts_rank": 6,
+          "vec_rank": 10
+        },
+        {
+          "id": 1339,
+          "title": "Senior Research Scientist",
+          "company": "MongoDB",
+          "relevant": true,
+          "fts_rank": 9,
+          "vec_rank": 7
+        },
+        {
+          "id": 582,
+          "title": "Senior Data Scientist, Enterprise Analytics",
+          "company": "GitLab",
+          "relevant": true,
+          "fts_rank": 2,
+          "vec_rank": 16
+        },
+        {
+          "id": 1093,
+          "title": "Data Scientist",
+          "company": "Stripe",
+          "relevant": true,
+          "fts_rank": 22,
+          "vec_rank": 1
+        },
+        {
+          "id": 1457,
+          "title": "Staff Research Scientist",
+          "company": "MongoDB",
+          "relevant": true,
+          "fts_rank": 17,
+          "vec_rank": 8
+        },
+        {
+          "id": 1692,
+          "title": "Data Scientist, Evaluations",
+          "company": "Sarvam AI",
+          "relevant": true,
+          "fts_rank": 8,
+          "vec_rank": 21
+        }
+      ]
+    }
+  ]
+}
