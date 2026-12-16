@@ -142,6 +142,35 @@ def _deduplicate_by_url(jobs: list[JobRecord]) -> list[JobRecord]:
     return list(seen.values())
 
 
+def build_postgres_filter_clauses(filters: SearchFilters | None) -> tuple[list[str], dict[str, Any]]:
+    """Build parameterized SQL WHERE clauses and bindings for SearchFilters."""
+    from app.search import build_postgres_location_regex
+
+    clauses = ["is_active = TRUE"]
+    params: dict[str, Any] = {}
+    if not filters:
+        return clauses, params
+
+    if filters.remote is not None:
+        clauses.append("remote = %(remote)s")
+        params["remote"] = filters.remote
+    if filters.company_type is not None:
+        clauses.append("company_type = %(company_type)s")
+        params["company_type"] = filters.company_type
+    if filters.source is not None:
+        clauses.append("source = %(source)s")
+        params["source"] = filters.source
+    if filters.location:
+        loc_regex = build_postgres_location_regex(filters.location)
+        if loc_regex:
+            clauses.append("location ~* %(location_regex)s")
+            params["location_regex"] = loc_regex
+    if filters.company:
+        clauses.append("company ILIKE %(company)s")
+        params["company"] = f"%{filters.company.strip()}%"
+    return clauses, params
+
+
 class PostgresJobStore:
     """PostgreSQL + pgvector implementation of JobStore."""
 
@@ -365,30 +394,15 @@ class PostgresJobStore:
         rrf_k: int = 60,
     ) -> list[SearchResult]:
         """Run tsvector + pgvector HNSW hybrid search merged with RRF."""
-        clauses = ["is_active = TRUE"]
+        clauses, filter_params = build_postgres_filter_clauses(filters)
         params: dict[str, Any] = {
+            **filter_params,
             "query": query.strip(),
             "query_vec": query_vector,
             "limit": limit,
             "candidate_limit": max(limit * 5, 100),
             "rrf_k": rrf_k,
         }
-        if filters:
-            if filters.remote is not None:
-                clauses.append("remote = %(remote)s")
-                params["remote"] = filters.remote
-            if filters.company_type is not None:
-                clauses.append("company_type = %(company_type)s")
-                params["company_type"] = filters.company_type
-            if filters.source is not None:
-                clauses.append("source = %(source)s")
-                params["source"] = filters.source
-            if filters.location:
-                clauses.append("location ILIKE %(location)s")
-                params["location"] = f"%{filters.location.strip()}%"
-            if filters.company:
-                clauses.append("company ILIKE %(company)s")
-                params["company"] = f"%{filters.company.strip()}%"
 
         where_sql = " AND ".join(clauses)
         has_text = bool(params["query"])

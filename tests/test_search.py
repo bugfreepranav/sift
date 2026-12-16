@@ -1,14 +1,20 @@
 """Tests for Stage 2 local embeddings, BM25/vector search, RRF fusion, and Postgres DDL."""
 
+import re
 from pathlib import Path
 
 import numpy as np
 
 from app.config import Settings
-from app.db import JsonJobStore, POSTGRES_SCHEMA_SQL
+from app.db import JsonJobStore, POSTGRES_SCHEMA_SQL, build_postgres_filter_clauses
 from app.embeddings import LocalEmbedder, index_json_embeddings
 from app.models import JobRecord, SearchFilters
-from app.search import hybrid_search, lexical_search_jobs, reciprocal_rank_fusion
+from app.search import (
+    hybrid_search,
+    lexical_search_jobs,
+    matches_filters,
+    reciprocal_rank_fusion,
+)
 
 
 class StubEmbedder:
@@ -171,3 +177,124 @@ def test_local_embedder_produces_normalized_384d_vectors() -> None:
     assert len(q_vec) == 384
     assert abs(float(np.linalg.norm(doc_vecs[0])) - 1.0) < 1e-4
     assert abs(float(np.linalg.norm(q_vec)) - 1.0) < 1e-4
+
+
+def test_location_filter_matches_whole_word_india_and_rejects_indiana(tmp_path: Path) -> None:
+    indiana_job = JobRecord(
+        title="Senior Forward Deployed Engineer (Retail)",
+        company="Databricks",
+        company_type="large",
+        location="Atlanta, Georgia; Indiana; New York City, New York; San Francisco, California",
+        remote=False,
+        description="Python backend distributed data services.",
+        url="https://example.com/indiana",
+        source="greenhouse",
+    )
+    bengaluru_job = JobRecord(
+        title="Backend Python Engineer",
+        company="Sarvam AI",
+        company_type="startup",
+        location="Bengaluru, India",
+        remote=False,
+        description="Python backend APIs.",
+        url="https://example.com/bengaluru",
+        source="ashby",
+    )
+    mumbai_job = JobRecord(
+        title="Platform Engineer",
+        company="CRED",
+        company_type="startup",
+        location="Mumbai",
+        remote=False,
+        description="Python services.",
+        url="https://example.com/mumbai",
+        source="lever",
+    )
+    australia_job = JobRecord(
+        title="Backend Engineer",
+        company="Canva",
+        company_type="large",
+        location="Sydney, Australia",
+        remote=False,
+        description="Python backend services.",
+        url="https://example.com/au",
+        source="greenhouse",
+    )
+
+    india_filter = SearchFilters(location="india")
+    assert matches_filters(indiana_job, india_filter) is False
+    assert matches_filters(bengaluru_job, india_filter) is True
+    assert matches_filters(mumbai_job, india_filter) is True
+    assert matches_filters(australia_job, SearchFilters(location="us")) is False
+
+    # Verify PostgreSQL filter builder expands India aliases with whole-word boundaries.
+    clauses, params = build_postgres_filter_clauses(india_filter)
+    assert "location ~* %(location_regex)s" in clauses
+    pg_pattern = params["location_regex"].replace("[:alnum:]", "a-zA-Z0-9")
+    compiled = re.compile(pg_pattern, re.IGNORECASE)
+    assert compiled.search(indiana_job.location) is None
+    assert compiled.search(bengaluru_job.location) is not None
+    assert compiled.search(mumbai_job.location) is not None
+
+    # End-to-end hybrid search excludes Indiana US jobs under location="india".
+    store = JsonJobStore(tmp_path / "jobs.json")
+    store.ensure_schema()
+    store.upsert_jobs([indiana_job, bengaluru_job, mumbai_job])
+    cfg = Settings(
+        use_json_fallback=True,
+        jobs_json_path=tmp_path / "jobs.json",
+        embeddings_npz_path=tmp_path / "embeddings.npz",
+    )
+    results = hybrid_search(
+        query="python backend",
+        store=store,
+        embedder=StubEmbedder(),
+        filters=india_filter,
+        limit=10,
+        settings=cfg,
+    )
+    assert {r.job.company for r in results} == {"Sarvam AI", "CRED"}
+
+
+def test_controls_specialist_sf_ny_seattle_excluded_from_india_search(tmp_path: Path) -> None:
+    controls_job = JobRecord(
+        title="Controls Specialist, Security GRC",
+        company="Anthropic",
+        company_type="startup",
+        location="San Francisco, CA | New York City, NY | Seattle, WA",
+        remote=False,
+        description="Security compliance controls; teams also collaborate across India and Python tooling.",
+        url="https://job-boards.greenhouse.io/anthropic/jobs/5436826008",
+        source="greenhouse",
+    )
+    india_backend = JobRecord(
+        title="Senior Backend Python Engineer",
+        company="Sarvam AI",
+        company_type="startup",
+        location="Bengaluru, India",
+        remote=False,
+        description="Python backend systems.",
+        url="https://example.com/india-py",
+        source="ashby",
+    )
+
+    assert matches_filters(controls_job, SearchFilters(location="india")) is False
+
+    store = JsonJobStore(tmp_path / "jobs.json")
+    store.ensure_schema()
+    store.upsert_jobs([controls_job, india_backend])
+    cfg = Settings(
+        use_json_fallback=True,
+        jobs_json_path=tmp_path / "jobs.json",
+        embeddings_npz_path=tmp_path / "embeddings.npz",
+    )
+    results = hybrid_search(
+        query="python backend",
+        store=store,
+        embedder=StubEmbedder(),
+        filters=SearchFilters(location="india"),
+        limit=10,
+        settings=cfg,
+    )
+    assert [r.job.title for r in results] == ["Senior Backend Python Engineer"]
+

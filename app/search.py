@@ -24,6 +24,32 @@ _LOCATION_ALIASES: dict[str, tuple[str, ...]] = {
 }
 
 
+def location_aliases(location: str) -> tuple[str, ...]:
+    """Return lowercase canonical aliases for a location filter string."""
+    needle = location.strip().lower()
+    if not needle:
+        return ()
+    return _LOCATION_ALIASES.get(needle, (needle,))
+
+
+def build_location_pattern(location: str) -> re.Pattern[str] | None:
+    """Compile a case-insensitive whole-word regex for a location and its aliases."""
+    aliases = location_aliases(location)
+    if not aliases:
+        return None
+    joined = "|".join(re.escape(alias) for alias in aliases)
+    return re.compile(rf"(?<!\w)(?:{joined})(?!\w)", re.IGNORECASE)
+
+
+def build_postgres_location_regex(location: str) -> str | None:
+    """Build a PostgreSQL POSIX regex matching whole-word location tokens."""
+    aliases = location_aliases(location)
+    if not aliases:
+        return None
+    joined = "|".join(re.escape(alias) for alias in aliases)
+    return rf"(^|[^[:alnum:]_])({joined})($|[^[:alnum:]_])"
+
+
 def tokenize(text: str) -> list[str]:
     """Tokenize text into lowercase searchable terms."""
     return _TOKEN_RE.findall(text.lower())
@@ -44,10 +70,8 @@ def matches_filters(job: JobRecord, filters: SearchFilters | None) -> bool:
     if filters.company and filters.company.strip().lower() not in job.company.lower():
         return False
     if filters.location:
-        loc_needle = filters.location.strip().lower()
-        loc_haystack = job.location.lower()
-        aliases = _LOCATION_ALIASES.get(loc_needle, (loc_needle,))
-        if not any(alias in loc_haystack for alias in aliases):
+        pattern = build_location_pattern(filters.location)
+        if pattern and not pattern.search(job.location):
             return False
     return True
 
