@@ -97,6 +97,32 @@ def test_reciprocal_rank_fusion_combines_and_orders_scores() -> None:
     assert scores[2] > scores[3]
     assert abs(scores[2] - (1 / 63 + 1 / 61)) < 1e-9
 
+    weighted = reciprocal_rank_fusion({1: 1}, {2: 1}, k=20, lexical_weight=1.3)
+    w_scores = {job_id: score for job_id, score, _, _ in weighted}
+    assert w_scores[1] > w_scores[2]
+
+
+def test_bm25_searches_full_description_beyond_2500_chars(tmp_path: Path) -> None:
+    store = JsonJobStore(tmp_path / "jobs.json")
+    store.ensure_schema()
+    long_filler = "distributed systems engineering " * 100  # > 3,000 chars
+    store.upsert_jobs(
+        [
+            JobRecord(
+                title="Software Engineer",
+                company="TestCo",
+                company_type="startup",
+                location="Remote",
+                remote=True,
+                description=f"{long_filler} requires deep kubernetes terraform experience.",
+                url="https://example.com/long",
+                source="ashby",
+            )
+        ]
+    )
+    ranks = lexical_search_jobs(store.list_jobs(active_only=True), "kubernetes terraform", limit=5)
+    assert len(ranks) == 1
+
 
 def test_lexical_search_prioritizes_title_match(tmp_path: Path) -> None:
     store = JsonJobStore(tmp_path / "jobs.json")

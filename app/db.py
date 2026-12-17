@@ -391,7 +391,8 @@ class PostgresJobStore:
         query_vector: list[float] | None,
         filters: SearchFilters | None = None,
         limit: int = 20,
-        rrf_k: int = 60,
+        rrf_k: int = 20,
+        lexical_weight: float = 1.3,
     ) -> list[SearchResult]:
         """Run tsvector + pgvector HNSW hybrid search merged with RRF."""
         clauses, filter_params = build_postgres_filter_clauses(filters)
@@ -402,6 +403,7 @@ class PostgresJobStore:
             "limit": limit,
             "candidate_limit": max(limit * 5, 100),
             "rrf_k": rrf_k,
+            "lexical_weight": lexical_weight,
         }
 
         where_sql = " AND ".join(clauses)
@@ -436,7 +438,7 @@ class PostgresJobStore:
             ),
             fused AS (
                 SELECT COALESCE(fts.id, vec.id) AS id,
-                       COALESCE(1.0 / (%(rrf_k)s + fts.fts_rank), 0.0)
+                       COALESCE(%(lexical_weight)s / (%(rrf_k)s + fts.fts_rank), 0.0)
                        + COALESCE(1.0 / (%(rrf_k)s + vec.vec_rank), 0.0) AS rrf_score,
                        fts.fts_rank,
                        vec.vec_rank

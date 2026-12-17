@@ -79,15 +79,16 @@ def matches_filters(job: JobRecord, filters: SearchFilters | None) -> bool:
 def reciprocal_rank_fusion(
     lexical_ranks: dict[int, int],
     vector_ranks: dict[int, int],
-    k: int = 60,
+    k: int = 20,
+    lexical_weight: float = 1.0,
 ) -> list[tuple[int, float, int | None, int | None]]:
-    """Merge ranked ID maps using Reciprocal Rank Fusion: 1 / (k + rank)."""
+    """Merge ranked ID maps using weighted Reciprocal Rank Fusion."""
     all_ids = set(lexical_ranks) | set(vector_ranks)
     scored: list[tuple[int, float, int | None, int | None]] = []
     for job_id in all_ids:
         l_rank = lexical_ranks.get(job_id)
         v_rank = vector_ranks.get(job_id)
-        score = (1.0 / (k + l_rank) if l_rank is not None else 0.0) + (
+        score = (lexical_weight / (k + l_rank) if l_rank is not None else 0.0) + (
             1.0 / (k + v_rank) if v_rank is not None else 0.0
         )
         scored.append((job_id, score, l_rank, v_rank))
@@ -218,7 +219,8 @@ def hybrid_search(
     embedder: Embedder | None = None,
     filters: SearchFilters | None = None,
     limit: int = 20,
-    rrf_k: int = 60,
+    rrf_k: int = 20,
+    lexical_weight: float = 1.3,
     query_vector: list[float] | None = None,
     settings: Settings | None = None,
 ) -> list[SearchResult]:
@@ -238,6 +240,7 @@ def hybrid_search(
             filters=filters,
             limit=limit,
             rrf_k=rrf_k,
+            lexical_weight=lexical_weight,
         )
 
     all_jobs = store.list_jobs(active_only=True)
@@ -270,7 +273,12 @@ def hybrid_search(
     by_id = {job.id: job for job in filtered_jobs if job.id is not None}
 
     if lexical_ranks and vector_ranks:
-        fused = reciprocal_rank_fusion(lexical_ranks, vector_ranks, k=rrf_k)
+        fused = reciprocal_rank_fusion(
+            lexical_ranks,
+            vector_ranks,
+            k=rrf_k,
+            lexical_weight=lexical_weight,
+        )
         return [
             SearchResult(job=by_id[jid], score=score, fts_rank=l_rank, vec_rank=v_rank)
             for jid, score, l_rank, v_rank in fused[:limit]
@@ -291,7 +299,7 @@ def hybrid_search(
     return [
         SearchResult(
             job=by_id[jid],
-            score=1.0 / (rrf_k + rank),
+            score=lexical_weight / (rrf_k + rank),
             fts_rank=rank,
         )
         for jid, rank in ordered_lex

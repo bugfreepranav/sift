@@ -53,7 +53,8 @@ def evaluate_ranking(
     embedder: Embedder,
     settings: Settings,
     k_top: int = 10,
-    rrf_k: int = 60,
+    rrf_k: int = 20,
+    lexical_weight: float = 1.3,
     apply_current_filter: bool = False,
     **search_kwargs: Any,
 ) -> dict[str, Any]:
@@ -68,6 +69,7 @@ def evaluate_ranking(
             embedder=embedder,
             limit=k_top,
             rrf_k=rrf_k,
+            lexical_weight=lexical_weight,
             settings=settings,
             **search_kwargs,
         )
@@ -102,6 +104,7 @@ def evaluate_ranking(
     return {
         "k": k_top,
         "rrf_k": rrf_k,
+        "lexical_weight": lexical_weight,
         "apply_current_filter": apply_current_filter,
         "num_queries": len(per_query),
         "average_precision_at_10": round(avg_p10, 4),
@@ -111,7 +114,10 @@ def evaluate_ranking(
 
 def print_report(report: dict[str, Any]) -> None:
     """Print readable per-query Precision@10 table and average."""
-    print(f"=== Sift Ranking Report (P@{report['k']}, rrf_k={report['rrf_k']}) ===")
+    print(
+        f"=== Sift Ranking Report (P@{report['k']}, rrf_k={report['rrf_k']}, "
+        f"bm25_weight={report.get('lexical_weight', 1.0)}) ==="
+    )
     for row in report["queries"]:
         print(f"  {row['query']:30s} -> P@10 = {row['precision_at_10']:.2f} ({row['hits']}/{row['k']})")
     print(f"AVERAGE Precision@10: {report['average_precision_at_10']:.4f}")
@@ -121,7 +127,8 @@ def main() -> None:
     """CLI entrypoint to run ranking report and optionally save JSON."""
     parser = argparse.ArgumentParser(description="Evaluate Precision@10 across 12 queries.")
     parser.add_argument("--save", type=Path, default=None, help="Path to write JSON report.")
-    parser.add_argument("--rrf-k", type=int, default=60, help="RRF k constant.")
+    parser.add_argument("--rrf-k", type=int, default=20, help="RRF k constant.")
+    parser.add_argument("--bm25-weight", type=float, default=1.3, help="Lexical RRF weight.")
     parser.add_argument(
         "--apply-current-filter",
         action="store_true",
@@ -137,6 +144,7 @@ def main() -> None:
         embedder=embedder,
         settings=cfg,
         rrf_k=args.rrf_k,
+        lexical_weight=args.bm25_weight,
         apply_current_filter=args.apply_current_filter,
     )
     print_report(report)
