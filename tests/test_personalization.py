@@ -149,3 +149,15 @@ def test_postgres_feedback_ddl_present() -> None:
     ddl = POSTGRES_FEEDBACK_SCHEMA_SQL.lower()
     assert "create table if not exists user_feedback" in ddl
     assert "dwell_seconds" in ddl
+
+
+def test_postgres_vector_to_list_handles_pgvector_object() -> None:
+    from pgvector import Vector
+
+    from app.db import PostgresJobStore
+
+    vec = Vector([0.25, 0.5, 0.75])
+    decoded = PostgresJobStore._vector_to_list(vec)
+    assert len(decoded) == 3
+    assert abs(decoded[0] - 0.25) < 1e-6
+    assert abs(decoded[2] - 0.75) < 1e-6

@@ -372,6 +372,13 @@ class PostgresJobStore:
             conn.commit()
         return updated
 
+    @staticmethod
+    def _vector_to_list(value: Any) -> list[float]:
+        """Convert a pgvector Vector object or sequence into plain floats."""
+        if hasattr(value, "to_list"):
+            return [float(x) for x in value.to_list()]
+        return [float(x) for x in value]
+
     def get_embeddings_by_ids(self, job_ids: list[int]) -> dict[int, list[float]]:
         """Fetch stored pgvector embeddings for given job IDs."""
         if not job_ids:
@@ -383,7 +390,7 @@ class PostgresJobStore:
                     (job_ids,),
                 )
                 rows = cur.fetchall()
-        return {int(row[0]): [float(x) for x in row[1]] for row in rows}
+        return {int(row[0]): self._vector_to_list(row[1]) for row in rows}
 
     def hybrid_search(
         self,
