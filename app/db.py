@@ -135,11 +135,10 @@ class JobStore(Protocol):
 
 
 def _deduplicate_by_url(jobs: list[JobRecord]) -> list[JobRecord]:
-    """Keep the latest occurrence of each unique job URL within a batch."""
-    seen: dict[str, JobRecord] = {}
-    for job in jobs:
-        seen[job.url] = job
-    return list(seen.values())
+    """Deduplicate jobs by canonical URL, external ID, and normalized key."""
+    from app.dedupe import deduplicate_jobs
+
+    return deduplicate_jobs(jobs)
 
 
 def build_postgres_filter_clauses(filters: SearchFilters | None) -> tuple[list[str], dict[str, Any]]:
@@ -566,30 +565,59 @@ class JsonJobStore:
             raise
 
     def upsert_jobs(self, jobs: list[JobRecord], now: datetime | None = None) -> tuple[int, int]:
-        """Upsert jobs by unique URL into local JSON file."""
+        """Upsert deduplicated jobs into local JSON file."""
+        from app.dedupe import canonical_job_key, canonicalize_url, normalize_location_key
+
         deduped = _deduplicate_by_url(jobs)
         if not deduped:
             return 0, 0
         ts = now or utc_now()
         raw_records = self._read_raw()
-        by_url = {item["url"]: idx for idx, item in enumerate(raw_records)}
+        by_url: dict[str, int] = {}
+        by_canonical: dict[tuple[str, ...], int] = {}
+        for idx, item in enumerate(raw_records):
+            raw_url = str(item.get("url") or "")
+            canon_url = canonicalize_url(raw_url) or raw_url
+            if canon_url:
+                by_url[canon_url] = idx
+            item_key = canonical_job_key(JobRecord.model_validate(item))
+            if item_key[0] == "ctl":
+                by_canonical[item_key] = idx
+
         next_id = max((int(item.get("id") or 0) for item in raw_records), default=0) + 1
 
         inserted = 0
         updated = 0
         for job in deduped:
-            if job.url in by_url:
-                existing = raw_records[by_url[job.url]]
+            canon_url = canonicalize_url(job.url) or job.url
+            c_key = canonical_job_key(job)
+            match_idx = by_url.get(canon_url)
+            if match_idx is None and c_key[0] == "ctl":
+                match_idx = by_canonical.get(c_key)
+
+            if match_idx is not None:
+                existing = raw_records[match_idx]
                 first_seen = existing.get("first_seen_at") or ts.isoformat()
                 posted = job.posted_at.isoformat() if job.posted_at else existing.get("posted_at")
+                description = (
+                    job.description
+                    if job.description.strip()
+                    else str(existing.get("description") or "")
+                )
+                location = (
+                    job.location
+                    if normalize_location_key(job.location)
+                    else str(existing.get("location") or "Unspecified")
+                )
                 existing.update(
                     {
                         "title": job.title,
                         "company": job.company,
                         "company_type": job.company_type,
-                        "location": job.location,
+                        "location": location,
                         "remote": job.remote,
-                        "description": job.description,
+                        "description": description,
+                        "url": canon_url or job.url,
                         "source": job.source,
                         "posted_at": posted,
                         "first_seen_at": first_seen,
@@ -597,16 +625,26 @@ class JsonJobStore:
                         "is_active": True,
                     }
                 )
+                if canon_url:
+                    by_url[canon_url] = match_idx
+                if c_key[0] == "ctl":
+                    by_canonical[c_key] = match_idx
                 updated += 1
             else:
                 payload = job.model_dump(mode="json")
                 payload["id"] = next_id
+                if canon_url:
+                    payload["url"] = canon_url
                 payload["first_seen_at"] = ts.isoformat()
                 payload["last_seen_at"] = ts.isoformat()
                 payload["is_active"] = True
                 next_id += 1
                 raw_records.append(payload)
-                by_url[job.url] = len(raw_records) - 1
+                new_idx = len(raw_records) - 1
+                if canon_url:
+                    by_url[canon_url] = new_idx
+                if c_key[0] == "ctl":
+                    by_canonical[c_key] = new_idx
                 inserted += 1
 
         self._write_raw(raw_records)

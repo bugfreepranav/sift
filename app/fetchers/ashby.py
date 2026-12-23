@@ -4,6 +4,7 @@ from typing import Any
 
 import httpx
 
+from app.dedupe import canonicalize_url
 from app.fetchers.base import (
     clean_html,
     detect_remote,
@@ -58,10 +59,13 @@ def parse_ashby_jobs(payload: dict[str, Any], company: CompanyConfig) -> list[Jo
             continue
 
         title = normalize_whitespace(raw.get("title"))
-        url = normalize_whitespace(raw.get("jobUrl") or raw.get("applyUrl"))
-        if not title or not url:
+        raw_url = normalize_whitespace(raw.get("jobUrl") or raw.get("applyUrl"))
+        if not title or not raw_url:
             continue
 
+        url = canonicalize_url(raw_url) or raw_url
+        raw_id = raw.get("id")
+        external_id = normalize_whitespace(str(raw_id)) or None if raw_id is not None else None
         location = _extract_location(raw)
         plain = normalize_whitespace(raw.get("descriptionPlain"))
         description = plain if plain else clean_html(raw.get("descriptionHtml"))
@@ -83,6 +87,7 @@ def parse_ashby_jobs(payload: dict[str, Any], company: CompanyConfig) -> list[Jo
                 url=url,
                 source="ashby",
                 department=_extract_department(raw),
+                external_id=external_id,
                 posted_at=parse_datetime(raw.get("publishedAt")),
             )
         )

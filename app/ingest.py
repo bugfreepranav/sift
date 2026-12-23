@@ -10,6 +10,7 @@ import yaml
 
 from app.config import Settings, get_settings
 from app.db import JobStore, get_job_store
+from app.dedupe import deduplicate_jobs
 from app.fetchers import fetch_ashby_jobs, fetch_greenhouse_jobs, fetch_lever_jobs
 from app.filters import filter_tech_jobs
 from app.models import CompanyConfig, FetchResult, IngestSummary, SourceName, utc_now
@@ -83,15 +84,16 @@ def run_ingest(
             summary.raw_fetched += len(result.jobs)
 
             kept_jobs, excluded = filter_tech_jobs(result.jobs)
-            summary.tech_kept += len(kept_jobs)
+            deduped_jobs = deduplicate_jobs(kept_jobs)
+            summary.tech_kept += len(deduped_jobs)
             summary.filtered_out += excluded
 
             now = utc_now()
-            inserted, updated = job_store.upsert_jobs(kept_jobs, now=now)
+            inserted, updated = job_store.upsert_jobs(deduped_jobs, now=now)
             summary.inserted += inserted
             summary.updated += updated
 
-            active_urls = {job.url for job in kept_jobs}
+            active_urls = {job.url for job in deduped_jobs}
             summary.deactivated += job_store.mark_missing_inactive(
                 company=company.name,
                 source=company.source,

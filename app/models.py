@@ -36,6 +36,7 @@ class JobRecord(BaseModel):
     url: str
     source: SourceName
     department: str | None = Field(default=None, exclude=True)
+    external_id: str | None = Field(default=None, exclude=True)
     posted_at: datetime | None = None
     first_seen_at: datetime = Field(default_factory=utc_now)
     last_seen_at: datetime = Field(default_factory=utc_now)
