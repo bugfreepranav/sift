@@ -1,31 +1,29 @@
 "use client";
 
 import { FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import type {
-  ChatResponse,
-  FeedbackStats,
-  JobRecord,
-  SearchResponse,
-  UserPreferences,
-} from "./types";
+import { JobCard } from "./components/JobCard";
+import {
+  fetchJobDetails,
+  fetchUserMetadata,
+  formatConstraints,
+  makeClientId,
+  searchJobs,
+  sendFeedbackEvent,
+  shouldApplyChatJobs,
+  submitChatTurn,
+} from "./lib";
+import type { FeedbackStats, JobRecord, UserPreferences } from "./types";
 
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
 const USER_STORAGE_KEY = "sift_user_id";
 const SESSION_STORAGE_KEY = "sift_session_id";
-
-function makeClientId(prefix: string): string {
-  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
-    return `${prefix}-${crypto.randomUUID()}`;
-  }
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
 const INITIAL_GREETING =
   "Ask me for tech roles (e.g., 'Find Python backend jobs at startups in India' or 'Remember I only want remote roles').";
 
 interface UiMessage {
+  id: string;
   role: "user" | "assistant";
   content: string;
   isMock?: boolean;
@@ -48,6 +46,7 @@ export default function HomePage() {
   const [chatInput, setChatInput] = useState("");
   const [messages, setMessages] = useState<UiMessage[]>([
     {
+      id: "greeting",
       role: "assistant",
       content: INITIAL_GREETING,
     },
@@ -77,21 +76,12 @@ export default function HomePage() {
     setLoadingJobs(true);
     setErrorMsg(null);
     try {
-      const params = new URLSearchParams({
-        q: query,
-        limit: "25",
-        user_id: userId,
-      });
-      if (location.trim()) params.set("location", location.trim());
-      if (companyType) params.set("company_type", companyType);
-      if (remoteOnly) params.set("remote", "true");
-
-      const res = await fetch(`${API_BASE}/jobs/search?${params.toString()}`, {
-        signal: controller.signal,
-        headers: { "X-Sift-User-Id": userId },
-      });
-      if (!res.ok) throw new Error(`Search failed (${res.status})`);
-      const data: SearchResponse = await res.json();
+      const data = await searchJobs(
+        API_BASE,
+        { query, userId, location, companyType, remoteOnly, limit: 25 },
+        fetch,
+        controller.signal,
+      );
       if (controller.signal.aborted || seq !== searchSeqRef.current) return;
       setJobs(data.results.map((item) => item.job));
       setPersonalized(data.personalized);
@@ -116,16 +106,9 @@ export default function HomePage() {
   const loadMetadata = useCallback(async () => {
     if (!userId) return;
     try {
-      const headers = { "X-Sift-User-Id": userId };
-      const [prefRes, fbRes] = await Promise.all([
-        fetch(`${API_BASE}/preferences/${encodeURIComponent(userId)}`, { headers }),
-        fetch(`${API_BASE}/feedback/${encodeURIComponent(userId)}`, { headers }),
-      ]);
-      if (prefRes.ok) setPrefs(await prefRes.json());
-      if (fbRes.ok) {
-        const fbData = await fbRes.json();
-        setFbStats(fbData.stats);
-      }
+      const meta = await fetchUserMetadata(API_BASE, userId);
+      if (meta.prefs) setPrefs(meta.prefs);
+      if (meta.stats) setFbStats(meta.stats);
     } catch {
       // Backend might still be starting during static render.
     }
@@ -171,49 +154,45 @@ export default function HomePage() {
         debounceTimerRef.current = null;
       }
     };
-  }, [fetchSearch]);
+  }, [userId, fetchSearch]);
 
-  const sendFeedback = async (
-    jobId: number,
-    eventType: "click" | "dwell" | "save" | "dismiss",
-    dwellSeconds = 0,
-  ) => {
-    if (!userId) return;
-    try {
-      const res = await fetch(`${API_BASE}/feedback`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Sift-User-Id": userId,
-        },
-        body: JSON.stringify({
-          user_id: userId,
-          job_id: jobId,
-          event_type: eventType,
-          dwell_seconds: dwellSeconds,
-        }),
-      });
-      if (res.ok) {
-        setFbStats(await res.json());
+  const sendFeedback = useCallback(
+    async (
+      jobId: number,
+      eventType: "click" | "dwell" | "save" | "dismiss",
+      dwellSeconds = 0,
+    ) => {
+      if (!userId) return;
+      try {
+        const stats = await sendFeedbackEvent(
+          API_BASE,
+          userId,
+          jobId,
+          eventType,
+          dwellSeconds,
+        );
+        if (stats) setFbStats(stats);
+      } catch {
+        // Non-fatal telemetry failure.
       }
-    } catch {
-      // Non-fatal telemetry failure.
-    }
-  };
+    },
+    [userId],
+  );
 
   const openJob = async (job: JobRecord) => {
     openedAtRef.current = Date.now();
     setSelectedJob(job);
     void sendFeedback(job.id, "click", 0);
+    if (!userId) return;
     try {
-      const res = await fetch(`${API_BASE}/jobs/${job.id}`);
-      if (res.ok) setSelectedJob(await res.json());
+      const fullJob = await fetchJobDetails(API_BASE, userId, job.id);
+      if (fullJob) setSelectedJob(fullJob);
     } catch {
       // Keep card snapshot if detail fetch fails.
     }
   };
 
-  const closeJob = () => {
+  const closeJob = useCallback(() => {
     if (selectedJob && openedAtRef.current !== null) {
       const dwellSeconds = Math.max(
         0,
@@ -223,13 +202,22 @@ export default function HomePage() {
     }
     openedAtRef.current = null;
     setSelectedJob(null);
-  };
+  }, [selectedJob, sendFeedback]);
+
+  useEffect(() => {
+    if (!selectedJob) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") closeJob();
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [selectedJob, closeJob]);
 
   const resetChatSession = () => {
     const nextSession = makeClientId("s");
     window.sessionStorage.setItem(SESSION_STORAGE_KEY, nextSession);
     setSessionId(nextSession);
-    setMessages([{ role: "assistant", content: INITIAL_GREETING }]);
+    setMessages([{ id: makeClientId("m"), role: "assistant", content: INITIAL_GREETING }]);
   };
 
   const handleChatSubmit = async (e: FormEvent) => {
@@ -245,38 +233,26 @@ export default function HomePage() {
     searchAbortRef.current?.abort();
     const chatSeq = ++searchSeqRef.current;
 
-    setMessages((prev) => [...prev, { role: "user", content: text }]);
+    setMessages((prev) => [...prev, { id: makeClientId("m"), role: "user", content: text }]);
     setChatInput("");
     setSendingChat(true);
     setErrorMsg(null);
 
     try {
-      const res = await fetch(`${API_BASE}/chat`, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "X-Sift-User-Id": userId,
-        },
-        body: JSON.stringify({
-          user_id: userId,
-          session_id: sessionId,
-          message: text,
-        }),
-      });
-      if (!res.ok) throw new Error(`Chat failed (${res.status})`);
-      const data: ChatResponse = await res.json();
+      const data = await submitChatTurn(API_BASE, userId, sessionId, text);
       setMessages((prev) => [
         ...prev,
-        { role: "assistant", content: data.reply, isMock: data.is_mock },
+        {
+          id: makeClientId("m"),
+          role: "assistant",
+          content: data.reply,
+          isMock: data.is_mock,
+        },
       ]);
       setPrefs(data.preferences);
-      const ranChatSearch = data.tool_calls.some(
-        (tc) => tc.name === "search_jobs" || tc.name === "get_job_details",
-      );
       if (
         hasUsedChatRef.current &&
-        chatSeq === searchSeqRef.current &&
-        ranChatSearch
+        shouldApplyChatJobs(data.tool_calls, chatSeq, searchSeqRef.current)
       ) {
         setJobs(data.jobs);
         setPersonalized(false);
@@ -332,8 +308,8 @@ export default function HomePage() {
             </button>
           </div>
           <div className="chat-log">
-            {messages.map((msg, idx) => (
-              <div key={idx} className={`msg ${msg.role}`}>
+            {messages.map((msg) => (
+              <div key={msg.id} className={`msg ${msg.role}`}>
                 {msg.content}
                 {msg.isMock && (
                   <div style={{ marginTop: 6 }}>
@@ -359,19 +335,7 @@ export default function HomePage() {
 
           {prefs && (
             <div className="prefs-box">
-              <strong>Saved Constraints:</strong>{" "}
-              {prefs.company_type || "any company"} |{" "}
-              {prefs.remote_only === true
-                ? "remote only"
-                : prefs.remote_only === false
-                  ? "onsite/hybrid"
-                  : "remote or onsite"}{" "}
-              | locations:{" "}
-              {prefs.preferred_locations.length
-                ? prefs.preferred_locations.join(", ")
-                : "any"}
-              {prefs.excluded_companies.length > 0 &&
-                ` | excluded: ${prefs.excluded_companies.join(", ")}`}
+              <strong>Saved Constraints:</strong> {formatConstraints(prefs)}
             </div>
           )}
         </section>
@@ -418,59 +382,14 @@ export default function HomePage() {
 
           <div className="jobs-list">
             {jobs.map((job) => (
-              <article key={job.id} className="job-card">
-                <div className="job-head">
-                  <div>
-                    <h3 className="job-title">{job.title}</h3>
-                    <div className="job-meta">
-                      <strong>{job.company}</strong> · {job.location}
-                    </div>
-                  </div>
-                  <div className="row">
-                    {job.company_type === "startup" && (
-                      <span className="pill startup">Startup</span>
-                    )}
-                    {job.remote && <span className="pill accent">Remote</span>}
-                    <span className="pill">{job.source}</span>
-                  </div>
-                </div>
-                <p className="job-desc">
-                  {job.description.slice(0, 190)}
-                  {job.description.length > 190 ? "..." : ""}
-                </p>
-                <div className="row">
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => void openJob(job)}
-                  >
-                    Details
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => void sendFeedback(job.id, "save", 30)}
-                  >
-                    Like
-                  </button>
-                  <button
-                    type="button"
-                    className="secondary"
-                    onClick={() => void sendFeedback(job.id, "dismiss", 1)}
-                  >
-                    Not interested
-                  </button>
-                  <a
-                    href={job.url}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={() => void sendFeedback(job.id, "click", 10)}
-                    style={{ fontSize: "0.85rem", marginLeft: "auto" }}
-                  >
-                    Apply &rarr;
-                  </a>
-                </div>
-              </article>
+              <JobCard
+                key={job.id}
+                job={job}
+                onOpen={(j) => void openJob(j)}
+                onLike={(id) => void sendFeedback(id, "save", 30)}
+                onDismiss={(id) => void sendFeedback(id, "dismiss", 1)}
+                onApply={(id) => void sendFeedback(id, "click", 10)}
+              />
             ))}
             {!loadingJobs && jobs.length === 0 && (
               <p style={{ color: "var(--muted)" }}>
@@ -483,10 +402,18 @@ export default function HomePage() {
 
       {selectedJob && (
         <div className="modal-backdrop" onClick={closeJob}>
-          <div className="modal-card" onClick={(e) => e.stopPropagation()}>
+          <div
+            className="modal-card"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="job-modal-title"
+            onClick={(e) => e.stopPropagation()}
+          >
             <div className="job-head">
               <div>
-                <h2 style={{ margin: 0 }}>{selectedJob.title}</h2>
+                <h2 id="job-modal-title" style={{ margin: 0 }}>
+                  {selectedJob.title}
+                </h2>
                 <p className="job-meta">
                   {selectedJob.company} · {selectedJob.location} ·{" "}
                   {selectedJob.remote ? "Remote" : "Onsite/Hybrid"}
