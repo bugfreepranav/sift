@@ -70,22 +70,47 @@ def detect_remote(
     return False
 
 
+def _parse_retry_after_seconds(header_value: str | None, max_wait: float = 60.0) -> float | None:
+    """Parse numeric Retry-After header seconds, bounded to max_wait."""
+    if not header_value:
+        return None
+    try:
+        seconds = float(header_value.strip())
+    except ValueError:
+        return None
+    if seconds < 0.0:
+        return None
+    return min(seconds, max_wait)
+
+
 def fetch_json_with_retry(
     client: httpx.Client,
     url: str,
     max_retries: int = 3,
     delay_seconds: float = 0.5,
 ) -> Any:
-    """Fetch JSON from URL with bounded retries and exponential backoff."""
+    """Fetch JSON from URL with bounded retries, Retry-After support, and backoff."""
     attempts = max(1, max_retries)
     last_error: Exception | None = None
+    next_wait_override: float | None = None
 
     for attempt in range(attempts):
-        if attempt > 0 and delay_seconds > 0:
-            time.sleep(delay_seconds * (2 ** (attempt - 1)))
+        if attempt > 0:
+            wait_s = (
+                next_wait_override
+                if next_wait_override is not None
+                else (delay_seconds * (2 ** (attempt - 1)) if delay_seconds > 0 else 0.0)
+            )
+            next_wait_override = None
+            if wait_s > 0:
+                time.sleep(wait_s)
         try:
             response = client.get(url)
             if response.status_code == 429 or response.status_code >= 500:
+                if response.status_code == 429:
+                    next_wait_override = _parse_retry_after_seconds(
+                        response.headers.get("Retry-After")
+                    )
                 last_error = httpx.HTTPStatusError(
                     f"HTTP {response.status_code} for {url}",
                     request=response.request,

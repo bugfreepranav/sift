@@ -592,3 +592,254 @@ def test_rocchio_resolve_job_vectors_falls_back_for_missing_pg_ids(tmp_path: Pat
     ):
         resolved = _resolve_job_vectors([1, 2], pg, embedder, cfg)
     assert set(resolved) == {1, 2}
+
+
+def test_filters_exclude_grc_compliance_but_keep_security_engineering() -> None:
+    from app.filters import is_tech_role
+
+    assert is_tech_role("Controls Specialist, Security GRC", "Security") is False
+    assert is_tech_role("Security Compliance Manager", "Security") is False
+    assert is_tech_role("SOX IT Governance Analyst", "Security") is False
+    assert is_tech_role("Security Engineer 2", "Engineering") is True
+    assert is_tech_role("Staff AppSec Engineer", "Security") is True
+
+
+def test_rocchio_caps_repeated_clicks_per_job_and_honors_newest_polarity(tmp_path: Path) -> None:
+    from app.personalization import personalize_query_vector
+
+    job_store = JsonJobStore(tmp_path / "jobs.json")
+    job_store.ensure_schema()
+    job_store.upsert_jobs(
+        [
+            JobRecord(
+                title="Python Backend Engineer",
+                company="A",
+                company_type="startup",
+                location="Bengaluru",
+                remote=False,
+                description="FastAPI Python backend",
+                url="https://example.com/py",
+                source="ashby",
+            ),
+            JobRecord(
+                title="Frontend React Engineer",
+                company="B",
+                company_type="startup",
+                location="Remote",
+                remote=True,
+                description="React TypeScript UI",
+                url="https://example.com/fe",
+                source="ashby",
+            ),
+        ]
+    )
+    fb_store = JsonFeedbackStore(tmp_path / "fb.json")
+    fb_store.ensure_schema()
+    # Spam 10 clicks on Frontend (#2) and 1 save on Python (#1).
+    for _ in range(10):
+        fb_store.record_event(
+            FeedbackEvent(user_id="u", job_id=2, event_type="click", dwell_seconds=30.0)
+        )
+    fb_store.record_event(
+        FeedbackEvent(user_id="u", job_id=1, event_type="save", dwell_seconds=0.0)
+    )
+    cfg = Settings(
+        use_json_fallback=True,
+        embeddings_npz_path=tmp_path / "emb.npz",
+        _env_file=None,  # type: ignore[call-arg]
+    )
+    embedder = StubEmbedder()
+    vec_spam, ok = personalize_query_vector(
+        "u",
+        [0.0, 0.0, 0.0, 0.0],
+        job_store,
+        fb_store,
+        embedder,
+        cfg,
+    )
+    assert ok is True
+    assert vec_spam is not None
+    # With capping (max 3.0 per job vs 2.0 save), Python component stays >= 0.45.
+    assert vec_spam[0] >= 0.45
+
+    # Newest event is dismiss on job #2 -> overrides earlier clicks to negative polarity.
+    fb_store.record_event(
+        FeedbackEvent(user_id="u", job_id=2, event_type="dismiss", dwell_seconds=0.0)
+    )
+    vec_dismissed, ok2 = personalize_query_vector(
+        "u",
+        [0.0, 0.0, 0.0, 0.0],
+        job_store,
+        fb_store,
+        embedder,
+        cfg,
+    )
+    assert ok2 is True
+    assert vec_dismissed is not None
+    assert vec_dismissed[3] < 0.0
+
+
+def test_fetch_json_with_retry_honors_retry_after_header() -> None:
+    import httpx
+
+    from app.fetchers.base import fetch_json_with_retry
+
+    calls = 0
+    sleeps: list[float] = []
+
+    def handler(_req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(429, headers={"Retry-After": "1.5"}, json={"err": "rate"})
+        return httpx.Response(200, json={"ok": True})
+
+    with (
+        patch("app.fetchers.base.time.sleep", side_effect=lambda s: sleeps.append(s)),
+        httpx.Client(transport=httpx.MockTransport(handler)) as client,
+    ):
+        data = fetch_json_with_retry(client, "https://example.com/jobs", max_retries=2, delay_seconds=0.1)
+
+    assert data == {"ok": True}
+    assert sleeps == [1.5]
+
+
+def test_run_ingest_groups_active_urls_for_same_company_and_source(tmp_path: Path) -> None:
+    import httpx
+
+    from app.ingest import run_ingest
+    from app.models import CompanyConfig
+
+    companies = [
+        CompanyConfig(slug="acme-1", name="Acme", source="lever", company_type="startup"),
+        CompanyConfig(slug="acme-2", name="Acme", source="lever", company_type="startup"),
+    ]
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        if "acme-1" in str(req.url):
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "id": "j1",
+                        "text": "Backend Engineer",
+                        "hostedUrl": "https://jobs.lever.co/acme/j1",
+                        "categories": {"location": "Bengaluru"},
+                        "description": "<p>Python</p>",
+                    }
+                ],
+            )
+        return httpx.Response(
+            200,
+            json=[
+                {
+                    "id": "j2",
+                    "text": "ML Engineer",
+                    "hostedUrl": "https://jobs.lever.co/acme/j2",
+                    "categories": {"location": "Remote"},
+                    "description": "<p>PyTorch</p>",
+                }
+            ],
+        )
+
+    store = JsonJobStore(tmp_path / "jobs.json")
+    cfg = Settings(
+        use_json_fallback=True,
+        jobs_json_path=tmp_path / "jobs.json",
+        fetch_delay_seconds=0.0,
+        fetch_max_retries=1,
+        _env_file=None,  # type: ignore[call-arg]
+    )
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        summary = run_ingest(companies=companies, store=store, settings=cfg, client=client)
+
+    assert summary.deactivated == 0
+    assert summary.active_total == 2
+
+
+def test_openai_agent_handles_tool_errors_and_finalizes_after_max_rounds(tmp_path: Path) -> None:
+    import httpx
+
+    from app.agent import SiftToolExecutor, _run_openai_agent
+
+    job_store = JsonJobStore(tmp_path / "jobs.json")
+    job_store.ensure_schema()
+    pref_store = JsonPreferenceStore(tmp_path / "prefs.json")
+    pref_store.ensure_schema()
+    cfg = Settings(
+        use_json_fallback=True,
+        llm_provider="openai",
+        openai_api_key="test-key-not-real",
+        _env_file=None,  # type: ignore[call-arg]
+    )
+    executor = SiftToolExecutor("u", job_store, StubEmbedder(), pref_store, cfg)
+
+    calls = 0
+
+    def handler(req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls <= 4:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "tool_calls": [
+                                    {
+                                        "id": f"tc-{calls}",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "search_jobs",
+                                            "arguments": "{bad-json",
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={"choices": [{"message": {"role": "assistant", "content": "Final summary."}}]},
+        )
+
+    mock_client = httpx.Client(transport=httpx.MockTransport(handler))
+    with patch("app.agent.httpx.Client", return_value=mock_client):
+        reply = _run_openai_agent("find python", [], UserPreferences(user_id="u"), executor, cfg)
+    assert reply == "Final summary."
+    assert calls == 5
+
+
+def test_postgres_list_jobs_rejects_negative_limit() -> None:
+    pg = PostgresJobStore("postgresql://unused/db")
+    with pytest.raises(ValueError, match="non-negative"):
+        pg.list_jobs(limit=-1)
+
+
+def test_mock_planner_supports_avoid_skip_hide_exclusions(tmp_path: Path) -> None:
+    from app.agent import ChatRequest, run_chat_turn
+
+    job_store = JsonJobStore(tmp_path / "jobs.json")
+    job_store.ensure_schema()
+    pref_store = JsonPreferenceStore(tmp_path / "prefs.json")
+    pref_store.ensure_schema()
+    session_store = InMemorySessionStore()
+    cfg = Settings(
+        use_json_fallback=True,
+        llm_provider="mock",
+        openai_api_key="",
+        _env_file=None,  # type: ignore[call-arg]
+    )
+    resp = run_chat_turn(
+        ChatRequest(user_id="u", session_id="s", message="Avoid Palantir please"),
+        job_store=job_store,
+        embedder=StubEmbedder(),
+        pref_store=pref_store,
+        session_store=session_store,
+        settings=cfg,
+    )
+    assert "Palantir" in resp.preferences.excluded_companies

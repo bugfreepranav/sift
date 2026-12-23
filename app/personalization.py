@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config import Settings
 from app.db import JobStore, PostgresJobStore
 from app.embeddings import Embedder, build_job_embedding_text, load_embedding_cache
-from app.locks import get_path_lock
+from app.locks import atomic_replace, get_path_lock
 from app.models import utc_now
 
 EventType = Literal["click", "dwell", "save", "dismiss"]
@@ -167,7 +167,7 @@ class JsonFeedbackStore:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(rows, handle, indent=2, default=str)
-            os.replace(tmp_name, self.path)
+            atomic_replace(tmp_name, self.path)
         except Exception:
             if os.path.exists(tmp_name):
                 os.remove(tmp_name)
@@ -349,17 +349,30 @@ def personalize_query_vector(
         embedder=embedder,
         settings=settings,
     )
-    pos_items: list[tuple[np.ndarray, float]] = []
-    neg_items: list[tuple[np.ndarray, float]] = []
+    # Keep newest polarity per job_id and cap repeated click weight so one job cannot dominate.
+    max_weight_per_job = 3.0
+    per_job: dict[int, tuple[np.ndarray, float, bool]] = {}
     for ev in events:
         vec = vectors_by_id.get(ev.job_id)
         if vec is None:
             continue
         weight, is_pos = event_weight(ev)
-        if is_pos:
-            pos_items.append((vec, weight))
-        else:
-            neg_items.append((vec, weight))
+        existing = per_job.get(ev.job_id)
+        if existing is None:
+            per_job[ev.job_id] = (vec, min(weight, max_weight_per_job), is_pos)
+        elif existing[2] == is_pos:
+            per_job[ev.job_id] = (
+                existing[0],
+                min(existing[1] + weight, max_weight_per_job),
+                is_pos,
+            )
+
+    pos_items: list[tuple[np.ndarray, float]] = [
+        (vec, weight) for vec, weight, is_pos in per_job.values() if is_pos
+    ]
+    neg_items: list[tuple[np.ndarray, float]] = [
+        (vec, weight) for vec, weight, is_pos in per_job.values() if not is_pos
+    ]
 
     if not pos_items and not neg_items:
         return base_query_vector, False

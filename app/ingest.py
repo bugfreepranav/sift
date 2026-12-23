@@ -56,6 +56,7 @@ def run_ingest(
         headers={"User-Agent": cfg.user_agent},
     )
 
+    succeeded_active_urls: dict[tuple[str, SourceName], set[str]] = {}
     try:
         for index, company in enumerate(target_companies):
             if index > 0 and cfg.fetch_delay_seconds > 0:
@@ -93,12 +94,16 @@ def run_ingest(
             summary.inserted += inserted
             summary.updated += updated
 
-            active_urls = {job.url for job in deduped_jobs}
+            key = (company.name, company.source)
+            succeeded_active_urls.setdefault(key, set()).update(job.url for job in deduped_jobs)
+
+        deactivate_now = utc_now()
+        for (company_name, source_name), active_urls in succeeded_active_urls.items():
             summary.deactivated += job_store.mark_missing_inactive(
-                company=company.name,
-                source=company.source,
+                company=company_name,
+                source=source_name,
                 active_urls=active_urls,
-                now=now,
+                now=deactivate_now,
             )
     finally:
         if owns_client:

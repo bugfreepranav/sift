@@ -14,7 +14,7 @@ import redis
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings
-from app.locks import get_path_lock
+from app.locks import atomic_replace, get_path_lock
 from app.models import CompanyType, utc_now
 
 
@@ -202,7 +202,7 @@ class JsonPreferenceStore:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(data, handle, indent=2, default=str)
-            os.replace(tmp_name, self.path)
+            atomic_replace(tmp_name, self.path)
         except Exception:
             if os.path.exists(tmp_name):
                 os.remove(tmp_name)

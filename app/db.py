@@ -12,7 +12,7 @@ from pgvector.psycopg import register_vector
 
 from app.config import Settings
 from app.dedupe import canonical_job_key, canonicalize_url, normalize_key_text
-from app.locks import get_path_lock
+from app.locks import atomic_replace, get_path_lock
 from app.models import JobRecord, SearchFilters, SearchResult, utc_now
 
 POSTGRES_SCHEMA_SQL = """
@@ -341,6 +341,8 @@ class PostgresJobStore:
 
     def list_jobs(self, active_only: bool = True, limit: int | None = None) -> list[JobRecord]:
         """Return stored jobs from PostgreSQL."""
+        if limit is not None and limit < 0:
+            raise ValueError("limit must be non-negative")
         clauses = ["WHERE is_active = TRUE"] if active_only else []
         limit_sql = f"LIMIT {int(limit)}" if limit is not None else ""
         query = (
@@ -642,7 +644,7 @@ class JsonJobStore:
         try:
             with os.fdopen(fd, "w", encoding="utf-8") as handle:
                 json.dump(records, handle, indent=2, default=str)
-            os.replace(tmp_name, self.path)
+            atomic_replace(tmp_name, self.path)
         except Exception:
             if os.path.exists(tmp_name):
                 os.remove(tmp_name)

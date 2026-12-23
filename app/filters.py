@@ -25,6 +25,8 @@ _EXCLUDE_TITLE_PATTERNS: tuple[re.Pattern[str], ...] = tuple(
         r"\b(?:social\s+media|event\s+manager|community\s+manager|executive\s+assistant)\b",
         r"\b(?:office\s+manager|receptionist|facilities|workplace|supply\s+chain)\b",
         r"\b(?:logistics|warehouse|real\s+estate|physical\s+security)\b",
+        # Non-engineering GRC / compliance / governance
+        r"\b(?:grc|compliance|sox|governance|controls?\s+specialist)\b",
         # Non-software engineering
         r"\b(?:mechanical|electrical|civil|structural|chemical|manufacturing)\b",
         r"\b(?:industrial\s+engineer|aerospace|mechatronics|thermal|hvac|vlsi|asic)\b",

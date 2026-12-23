@@ -5,7 +5,7 @@ import re
 from typing import Any, Literal
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.config import Settings, get_settings
 from app.db import JobStore
@@ -401,6 +401,9 @@ def _is_persistent_preference_intent(text: str) -> bool:
             "always ",
             "never show",
             "exclude ",
+            "avoid ",
+            "skip ",
+            "hide ",
             "reset my preference",
             "clear my preference",
         )
@@ -446,7 +449,7 @@ def _run_mock_planner(
 
     excluded_here: list[str] | None = None
     excl_match = _EXCLUDE_COMPANY_RE.search(message)
-    if excl_match and "exclude" in low:
+    if excl_match and any(word in low for word in ("exclude", "avoid", "skip", "hide")):
         candidate = excl_match.group(1).strip(" .")
         if candidate:
             current_excl = executor.pref_store.get_preferences(executor.user_id).excluded_companies
@@ -558,7 +561,10 @@ def _run_openai_agent(
             messages.append(choice)
             for tc in tool_calls:
                 fn = tc["function"]
-                result = executor.execute(fn["name"], fn["arguments"])
+                try:
+                    result = executor.execute(fn["name"], fn["arguments"])
+                except (ValidationError, ValueError, json.JSONDecodeError) as exc:
+                    result = {"error": str(exc)}
                 messages.append(
                     {
                         "role": "tool",
@@ -566,7 +572,19 @@ def _run_openai_agent(
                         "content": json.dumps(result),
                     }
                 )
-    return "Completed tool execution."
+        final_resp = client.post(
+            "https://api.openai.com/v1/chat/completions",
+            headers=headers,
+            json={
+                "model": settings.openai_model,
+                "messages": messages,
+                "tools": TOOL_DEFINITIONS,
+                "tool_choice": "none",
+            },
+        )
+        final_resp.raise_for_status()
+        final_choice = final_resp.json()["choices"][0]["message"]
+        return str(final_choice.get("content") or "Completed tool execution.").strip()
 
 
 def run_chat_turn(

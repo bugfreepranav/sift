@@ -12,7 +12,7 @@ from fastembed import TextEmbedding
 
 from app.config import Settings, get_settings
 from app.dedupe import canonicalize_url
-from app.locks import get_path_lock
+from app.locks import atomic_replace, get_path_lock
 from app.models import JobRecord
 
 
@@ -133,7 +133,7 @@ def save_embedding_cache(
     os.close(fd)
     try:
         np.savez_compressed(tmp_name, urls=urls, hashes=hashes, vectors=vectors)
-        os.replace(tmp_name, path)
+        atomic_replace(tmp_name, path)
     except Exception:
         if os.path.exists(tmp_name):
             os.remove(tmp_name)
