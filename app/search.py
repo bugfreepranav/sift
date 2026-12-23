@@ -12,7 +12,19 @@ from app.db import JobStore, PostgresJobStore
 from app.embeddings import Embedder, get_local_embedder, index_json_embeddings
 from app.models import JobRecord, SearchFilters, SearchResult
 
-_TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9+#.-]*", re.IGNORECASE)
+_TOKEN_RE = re.compile(r"[a-z0-9](?:[a-z0-9+#.-]*[a-z0-9+#])?", re.IGNORECASE)
+
+_US_LOCATIONS: tuple[str, ...] = (
+    "united states",
+    "usa",
+    "us",
+    "san francisco",
+    "new york",
+    "seattle",
+    "austin",
+    "boston",
+    "california",
+)
 
 _LOCATION_ALIASES: dict[str, tuple[str, ...]] = {
     "india": ("india", "bengaluru", "bangalore", "hyderabad", "pune", "mumbai", "gurgaon", "gurugram", "noida", "chennai", "delhi"),
@@ -20,7 +32,9 @@ _LOCATION_ALIASES: dict[str, tuple[str, ...]] = {
     "bangalore": ("bangalore", "bengaluru"),
     "gurgaon": ("gurgaon", "gurugram"),
     "gurugram": ("gurugram", "gurgaon"),
-    "us": ("united states", "usa", "us", "san francisco", "new york", "seattle", "austin", "boston", "california"),
+    "us": _US_LOCATIONS,
+    "usa": _US_LOCATIONS,
+    "united states": _US_LOCATIONS,
 }
 
 

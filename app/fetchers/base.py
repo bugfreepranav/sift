@@ -33,7 +33,7 @@ def normalize_whitespace(text: str | None) -> str:
 
 def parse_datetime(value: Any) -> datetime | None:
     """Parse ISO-8601 strings or epoch millisecond timestamps into UTC."""
-    if value is None or value == "":
+    if value is None or value == "" or isinstance(value, bool):
         return None
     if isinstance(value, (int, float)):
         seconds = float(value) / 1000.0 if value > 1e11 else float(value)

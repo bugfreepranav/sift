@@ -99,6 +99,7 @@ def _strict_tool_schema(model_cls: type[BaseModel], name: str, description: str)
     """Build an OpenAI-compatible strict JSON tool schema from a Pydantic v2 model."""
     schema = model_cls.model_json_schema()
     schema["additionalProperties"] = False
+    schema["required"] = list(schema.get("properties", {}).keys())
     return {
         "type": "function",
         "function": {

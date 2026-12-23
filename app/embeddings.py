@@ -101,10 +101,10 @@ def load_embedding_cache(path: Path) -> tuple[dict[str, tuple[str, np.ndarray]],
     """Load cached (url -> (hash, float32 vector)) mapping from compressed npz."""
     if not path.exists():
         return {}, 0
-    data = np.load(path, allow_pickle=False)
-    urls = data["urls"].tolist()
-    hashes = data["hashes"].tolist()
-    vectors = data["vectors"].astype(np.float32)
+    with np.load(path, allow_pickle=False) as data:
+        urls = data["urls"].tolist()
+        hashes = data["hashes"].tolist()
+        vectors = data["vectors"].astype(np.float32)
     mapping = {
         str(url): (str(h), vectors[idx])
         for idx, (url, h) in enumerate(zip(urls, hashes, strict=True))
