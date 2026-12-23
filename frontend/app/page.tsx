@@ -12,8 +12,18 @@ import type {
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
-const USER_ID = "web-user";
-const SESSION_ID = "web-session-1";
+const USER_STORAGE_KEY = "sift_user_id";
+const SESSION_STORAGE_KEY = "sift_session_id";
+
+function makeClientId(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}-${crypto.randomUUID()}`;
+  }
+  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const INITIAL_GREETING =
+  "Ask me for tech roles (e.g., 'Find Python backend jobs at startups in India' or 'Remember I only want remote roles').";
 
 interface UiMessage {
   role: "user" | "assistant";
@@ -32,12 +42,14 @@ export default function HomePage() {
   const [loadingJobs, setLoadingJobs] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const [userId, setUserId] = useState("");
+  const [sessionId, setSessionId] = useState("");
+
   const [chatInput, setChatInput] = useState("");
   const [messages, setMessages] = useState<UiMessage[]>([
     {
       role: "assistant",
-      content:
-        "Ask me for tech roles (e.g., 'Find Python backend jobs at startups in India' or 'Remember I only want remote roles').",
+      content: INITIAL_GREETING,
     },
   ]);
   const [sendingChat, setSendingChat] = useState(false);
@@ -52,6 +64,7 @@ export default function HomePage() {
   const hasUsedChatRef = useRef(false);
 
   const fetchSearch = useCallback(async () => {
+    if (!userId) return;
     if (debounceTimerRef.current !== null) {
       clearTimeout(debounceTimerRef.current);
       debounceTimerRef.current = null;
@@ -67,7 +80,7 @@ export default function HomePage() {
       const params = new URLSearchParams({
         q: query,
         limit: "25",
-        user_id: USER_ID,
+        user_id: userId,
       });
       if (location.trim()) params.set("location", location.trim());
       if (companyType) params.set("company_type", companyType);
@@ -75,6 +88,7 @@ export default function HomePage() {
 
       const res = await fetch(`${API_BASE}/jobs/search?${params.toString()}`, {
         signal: controller.signal,
+        headers: { "X-Sift-User-Id": userId },
       });
       if (!res.ok) throw new Error(`Search failed (${res.status})`);
       const data: SearchResponse = await res.json();
@@ -97,13 +111,15 @@ export default function HomePage() {
         setLoadingJobs(false);
       }
     }
-  }, [query, location, companyType, remoteOnly]);
+  }, [userId, query, location, companyType, remoteOnly]);
 
   const loadMetadata = useCallback(async () => {
+    if (!userId) return;
     try {
+      const headers = { "X-Sift-User-Id": userId };
       const [prefRes, fbRes] = await Promise.all([
-        fetch(`${API_BASE}/preferences/${USER_ID}`),
-        fetch(`${API_BASE}/feedback/${USER_ID}`),
+        fetch(`${API_BASE}/preferences/${encodeURIComponent(userId)}`, { headers }),
+        fetch(`${API_BASE}/feedback/${encodeURIComponent(userId)}`, { headers }),
       ]);
       if (prefRes.ok) setPrefs(await prefRes.json());
       if (fbRes.ok) {
@@ -113,6 +129,21 @@ export default function HomePage() {
     } catch {
       // Backend might still be starting during static render.
     }
+  }, [userId]);
+
+  useEffect(() => {
+    let resolvedUser = window.localStorage.getItem(USER_STORAGE_KEY);
+    if (!resolvedUser) {
+      resolvedUser = makeClientId("u");
+      window.localStorage.setItem(USER_STORAGE_KEY, resolvedUser);
+    }
+    let resolvedSession = window.sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (!resolvedSession) {
+      resolvedSession = makeClientId("s");
+      window.sessionStorage.setItem(SESSION_STORAGE_KEY, resolvedSession);
+    }
+    setUserId(resolvedUser);
+    setSessionId(resolvedSession);
   }, []);
 
   useEffect(() => {
@@ -123,6 +154,7 @@ export default function HomePage() {
   }, [loadMetadata]);
 
   useEffect(() => {
+    if (!userId) return;
     if (isFirstLoadRef.current) {
       isFirstLoadRef.current = false;
       void fetchSearch();
@@ -146,12 +178,16 @@ export default function HomePage() {
     eventType: "click" | "dwell" | "save" | "dismiss",
     dwellSeconds = 0,
   ) => {
+    if (!userId) return;
     try {
       const res = await fetch(`${API_BASE}/feedback`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Sift-User-Id": userId,
+        },
         body: JSON.stringify({
-          user_id: USER_ID,
+          user_id: userId,
           job_id: jobId,
           event_type: eventType,
           dwell_seconds: dwellSeconds,
@@ -189,10 +225,17 @@ export default function HomePage() {
     setSelectedJob(null);
   };
 
+  const resetChatSession = () => {
+    const nextSession = makeClientId("s");
+    window.sessionStorage.setItem(SESSION_STORAGE_KEY, nextSession);
+    setSessionId(nextSession);
+    setMessages([{ role: "assistant", content: INITIAL_GREETING }]);
+  };
+
   const handleChatSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const text = chatInput.trim();
-    if (!text || sendingChat) return;
+    if (!text || sendingChat || !userId || !sessionId) return;
 
     hasUsedChatRef.current = true;
     if (debounceTimerRef.current !== null) {
@@ -210,10 +253,13 @@ export default function HomePage() {
     try {
       const res = await fetch(`${API_BASE}/chat`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "X-Sift-User-Id": userId,
+        },
         body: JSON.stringify({
-          user_id: USER_ID,
-          session_id: SESSION_ID,
+          user_id: userId,
+          session_id: sessionId,
           message: text,
         }),
       });
@@ -225,15 +271,15 @@ export default function HomePage() {
       ]);
       setPrefs(data.preferences);
       const ranChatSearch = data.tool_calls.some(
-        (tc) => tc.name === "search_jobs",
+        (tc) => tc.name === "search_jobs" || tc.name === "get_job_details",
       );
       if (
         hasUsedChatRef.current &&
         chatSeq === searchSeqRef.current &&
-        ranChatSearch &&
-        data.jobs.length > 0
+        ranChatSearch
       ) {
         setJobs(data.jobs);
+        setPersonalized(false);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Chat request failed");
@@ -274,7 +320,17 @@ export default function HomePage() {
 
       <div className="grid">
         <section className="panel" aria-label="Chat Assistant">
-          <h2>Job Agent Chat</h2>
+          <div className="job-head" style={{ marginBottom: 8 }}>
+            <h2 style={{ margin: 0 }}>Job Agent Chat</h2>
+            <button
+              type="button"
+              className="secondary"
+              onClick={resetChatSession}
+              style={{ fontSize: "0.8rem" }}
+            >
+              New chat
+            </button>
+          </div>
           <div className="chat-log">
             {messages.map((msg, idx) => (
               <div key={idx} className={`msg ${msg.role}`}>

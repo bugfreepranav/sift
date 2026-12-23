@@ -2,6 +2,7 @@
 
 import hashlib
 import os
+import tempfile
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
@@ -10,6 +11,8 @@ import numpy as np
 from fastembed import TextEmbedding
 
 from app.config import Settings, get_settings
+from app.dedupe import canonicalize_url
+from app.locks import get_path_lock
 from app.models import JobRecord
 
 
@@ -126,9 +129,15 @@ def save_embedding_cache(
         vectors = np.stack([item[1] for item in mapping.values()]).astype(np.float32)
     else:
         vectors = np.zeros((0, dim), dtype=np.float32)
-    tmp_path = path.with_suffix(".tmp.npz")
-    np.savez_compressed(tmp_path, urls=urls, hashes=hashes, vectors=vectors)
-    os.replace(tmp_path, path)
+    fd, tmp_name = tempfile.mkstemp(dir=path.parent, suffix=".tmp.npz")
+    os.close(fd)
+    try:
+        np.savez_compressed(tmp_name, urls=urls, hashes=hashes, vectors=vectors)
+        os.replace(tmp_name, path)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.remove(tmp_name)
+        raise
 
 
 def index_json_embeddings(
@@ -137,35 +146,56 @@ def index_json_embeddings(
     cache_path: Path,
 ) -> tuple[dict[str, np.ndarray], int]:
     """Incrementally embed active jobs missing or changed in local npz cache."""
-    cached, cached_dim = load_embedding_cache(cache_path)
-    if cached_dim and cached_dim != embedder.dim:
-        cached = {}
+    with get_path_lock(cache_path):
+        cached, cached_dim = load_embedding_cache(cache_path)
+        if cached_dim and cached_dim != embedder.dim:
+            cached = {}
 
-    to_embed_urls: list[str] = []
-    to_embed_hashes: list[str] = []
-    to_embed_texts: list[str] = []
+        # Map canonicalized legacy URLs so URL canonicalization does not force re-embedding.
+        by_canon_url: dict[str, tuple[str, tuple[str, np.ndarray]]] = {}
+        for raw_url, value in cached.items():
+            c_url = canonicalize_url(raw_url)
+            if c_url and c_url not in cached and c_url not in by_canon_url:
+                by_canon_url[c_url] = (raw_url, value)
 
-    for job in jobs:
-        text = build_job_embedding_text(job)
-        h = content_hash(text)
-        entry = cached.get(job.url)
-        if entry is None or entry[0] != h:
-            to_embed_urls.append(job.url)
-            to_embed_hashes.append(h)
-            to_embed_texts.append(text)
+        to_embed_urls: list[str] = []
+        to_embed_hashes: list[str] = []
+        to_embed_texts: list[str] = []
+        migrated = False
 
-    if to_embed_texts:
-        vectors = embedder.embed_documents(to_embed_texts)
-        for url, h, vec in zip(to_embed_urls, to_embed_hashes, vectors, strict=True):
-            cached[url] = (h, np.asarray(vec, dtype=np.float32))
-        save_embedding_cache(cache_path, cached, dim=embedder.dim)
+        for job in jobs:
+            text = build_job_embedding_text(job)
+            h = content_hash(text)
+            entry = cached.get(job.url)
+            if entry is None:
+                c_url = canonicalize_url(job.url) or job.url
+                legacy = by_canon_url.get(c_url)
+                if legacy is not None and legacy[1][0] == h:
+                    legacy_url, legacy_val = legacy
+                    cached[job.url] = legacy_val
+                    if legacy_url != job.url:
+                        cached.pop(legacy_url, None)
+                    entry = legacy_val
+                    migrated = True
+            if entry is None or entry[0] != h:
+                to_embed_urls.append(job.url)
+                to_embed_hashes.append(h)
+                to_embed_texts.append(text)
 
-    active_vectors = {
-        job.url: cached[job.url][1]
-        for job in jobs
-        if job.url in cached
-    }
-    return active_vectors, len(to_embed_texts)
+        if to_embed_texts:
+            vectors = embedder.embed_documents(to_embed_texts)
+            for url, h, vec in zip(to_embed_urls, to_embed_hashes, vectors, strict=True):
+                cached[url] = (h, np.asarray(vec, dtype=np.float32))
+            save_embedding_cache(cache_path, cached, dim=embedder.dim)
+        elif migrated:
+            save_embedding_cache(cache_path, cached, dim=embedder.dim)
+
+        active_vectors = {
+            job.url: cached[job.url][1]
+            for job in jobs
+            if job.url in cached
+        }
+        return active_vectors, len(to_embed_texts)
 
 
 def main() -> None:

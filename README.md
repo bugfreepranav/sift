@@ -50,7 +50,7 @@ Copy `.env.example` to `.env` before running locally (`cp .env.example .env`). N
 - **ATS fetcher settings**: `FETCH_TIMEOUT_SECONDS`, `FETCH_MAX_RETRIES`, `FETCH_DELAY_SECONDS`, `USER_AGENT`
 - **Local embeddings**: `EMBEDDING_MODEL`, `EMBEDDING_DIM`, `EMBEDDING_CACHE_DIR`, `EMBEDDINGS_NPZ_PATH`
 - **LLM agent**: `LLM_PROVIDER`, `OPENAI_API_KEY`, `OPENAI_MODEL`, `ANTHROPIC_API_KEY` *(note: currently unused in [`app/agent.py`](app/agent.py); only the OpenAI provider is wired for live tool calling while other settings run the mock planner)*
-- **API & Next.js frontend**: `API_HOST`, `API_PORT`, `CORS_ORIGINS`, `NEXT_PUBLIC_API_URL` *(inlined into the frontend bundle at build time)*
+- **API, Security & Next.js frontend**: `API_HOST`, `API_PORT`, `API_AUTH_TOKEN` *(optional bearer / API key guard)*, `CORS_ORIGINS`, `NEXT_PUBLIC_API_URL` *(inlined into the frontend bundle at build time)*
 
 ---
 
@@ -120,8 +120,11 @@ pytest -v
 
 ### Eval Suite Status
 
-- **Live LLM Evaluation**: **Not yet run — no measured live LLM numbers exist yet.** See [`evals/RESULTS.md`](evals/RESULTS.md) for the exact results template and the requirements needed before recording a real run (setting OpenAI mode on `LLM_PROVIDER` + a valid `OPENAI_API_KEY` in `.env`, plus adding live-mode/latency support in [`evals/run_evals.py`](evals/run_evals.py)).
-- **Mock Agent Eval (`MOCK_AGENT_EVAL` — deterministic mock planner & deterministic eval embedder, NOT live LLM accuracy)**:
+- **Live LLM Evaluation**: **Not yet run — no measured live LLM numbers exist yet.** See [`evals/RESULTS.md`](evals/RESULTS.md) for the exact results template. Once `LLM_PROVIDER` (set to OpenAI) and `OPENAI_API_KEY` are configured in `.env`, run:
+  ```bash
+  python -m evals.run_evals --live --live-embedder --write-results
+  ```
+- **Mock Agent Eval (`MOCK_AGENT_EVAL` — deterministic mock planner & deterministic eval embedder, NOT live LLM accuracy or live LLM latency)**:
   ```bash
   # Or with Windows venv: .\.venv\Scripts\python.exe -m evals.run_evals
   python -m evals.run_evals

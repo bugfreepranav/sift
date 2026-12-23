@@ -3,6 +3,8 @@
 import json
 import os
 import tempfile
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
@@ -12,7 +14,12 @@ import redis
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.config import Settings
+from app.locks import get_path_lock
 from app.models import CompanyType, utc_now
+
+
+class SessionOwnershipError(PermissionError):
+    """Raised when a user accesses or writes to a session owned by another user."""
 
 POSTGRES_PREFERENCES_SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS user_preferences (
@@ -71,13 +78,21 @@ class SessionStore(Protocol):
 
     backend_name: str
 
-    def get_history(self, session_id: str) -> list[ChatMessage]:
+    def get_owner(self, session_id: str) -> str | None:
+        """Return owning user_id for session_id, if claimed."""
+
+    def get_history(self, session_id: str, user_id: str | None = None) -> list[ChatMessage]:
         """Return ordered conversation messages for session_id."""
 
-    def append_messages(self, session_id: str, messages: list[ChatMessage]) -> None:
+    def append_messages(
+        self,
+        session_id: str,
+        messages: list[ChatMessage],
+        user_id: str | None = None,
+    ) -> None:
         """Append messages to session history with bounded retention."""
 
-    def clear_session(self, session_id: str) -> None:
+    def clear_session(self, session_id: str, user_id: str | None = None) -> None:
         """Delete session history."""
 
 
@@ -167,9 +182,10 @@ class JsonPreferenceStore:
 
     def ensure_schema(self) -> None:
         """Ensure parent directory and JSON map file exist."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if not self.path.exists():
-            self._write_all({})
+        with get_path_lock(self.path):
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if not self.path.exists():
+                self._write_all({})
 
     def _read_all(self) -> dict[str, Any]:
         if not self.path.exists():
@@ -194,29 +210,41 @@ class JsonPreferenceStore:
 
     def get_preferences(self, user_id: str) -> UserPreferences:
         """Fetch preferences from local JSON file."""
-        all_prefs = self._read_all()
+        with get_path_lock(self.path):
+            all_prefs = self._read_all()
         raw = all_prefs.get(user_id)
         if not raw:
             return UserPreferences(user_id=user_id)
         return UserPreferences.model_validate(raw)
 
     def save_preferences(self, prefs: UserPreferences) -> UserPreferences:
-        """Upsert preferences into local JSON file."""
+        """Upsert preferences into local JSON file safely under path lock."""
         now = utc_now()
         updated = prefs.model_copy(update={"updated_at": now})
-        all_prefs = self._read_all()
-        all_prefs[prefs.user_id] = updated.model_dump(mode="json")
-        self._write_all(all_prefs)
+        with get_path_lock(self.path):
+            all_prefs = self._read_all()
+            all_prefs[prefs.user_id] = updated.model_dump(mode="json")
+            self._write_all(all_prefs)
         return updated
 
 
 class RedisSessionStore:
-    """Redis-backed short-term session memory store."""
+    """Redis-backed short-term session memory store with atomic list updates."""
 
     backend_name = "redis"
 
-    def __init__(self, redis_url: str, ttl_seconds: int = 86400, max_messages: int = 20) -> None:
-        self.client = redis.from_url(redis_url, decode_responses=True, socket_connect_timeout=2)
+    def __init__(
+        self,
+        redis_url: str,
+        ttl_seconds: int = 86400,
+        max_messages: int = 20,
+        client: Any | None = None,
+    ) -> None:
+        self.client = client or redis.from_url(
+            redis_url,
+            decode_responses=True,
+            socket_connect_timeout=2,
+        )
         self.ttl_seconds = ttl_seconds
         self.max_messages = max_messages
 
@@ -224,52 +252,152 @@ class RedisSessionStore:
         """Verify live Redis connectivity."""
         return bool(self.client.ping())
 
-    def _key(self, session_id: str) -> str:
+    def _legacy_key(self, session_id: str) -> str:
         return f"sift:session:{session_id}"
 
-    def get_history(self, session_id: str) -> list[ChatMessage]:
+    def _messages_key(self, session_id: str) -> str:
+        return f"sift:session:{session_id}:messages"
+
+    def _owner_key(self, session_id: str) -> str:
+        return f"sift:session:{session_id}:owner"
+
+    def get_owner(self, session_id: str) -> str | None:
+        """Return owning user_id recorded for session_id."""
+        owner = self.client.get(self._owner_key(session_id))
+        return str(owner) if owner else None
+
+    def _verify_or_claim_owner(self, session_id: str, user_id: str | None, *, claim: bool) -> None:
+        if user_id is None:
+            return
+        owner_key = self._owner_key(session_id)
+        if claim:
+            claimed = self.client.set(owner_key, user_id, ex=self.ttl_seconds, nx=True)
+            if claimed:
+                return
+        existing = self.client.get(owner_key)
+        if existing is not None and str(existing) != user_id:
+            raise SessionOwnershipError(f"Session '{session_id}' belongs to a different user")
+        if existing is not None and claim:
+            self.client.expire(owner_key, self.ttl_seconds)
+
+    def get_history(self, session_id: str, user_id: str | None = None) -> list[ChatMessage]:
         """Load ordered session messages from Redis."""
-        raw = self.client.get(self._key(session_id))
+        self._verify_or_claim_owner(session_id, user_id, claim=False)
+        items = self.client.lrange(self._messages_key(session_id), 0, -1)
+        if items:
+            return [ChatMessage.model_validate_json(item) for item in items]
+        raw = self.client.get(self._legacy_key(session_id))
         if not raw:
             return []
-        items = json.loads(raw)
-        return [ChatMessage.model_validate(item) for item in items]
+        legacy_items = json.loads(raw)
+        return [ChatMessage.model_validate(item) for item in legacy_items]
 
-    def append_messages(self, session_id: str, messages: list[ChatMessage]) -> None:
-        """Append messages to Redis session list and refresh TTL."""
-        history = self.get_history(session_id)
-        history.extend(messages)
-        trimmed = history[-self.max_messages :]
-        payload = json.dumps([msg.model_dump(mode="json") for msg in trimmed])
-        self.client.set(self._key(session_id), payload, ex=self.ttl_seconds)
+    def append_messages(
+        self,
+        session_id: str,
+        messages: list[ChatMessage],
+        user_id: str | None = None,
+    ) -> None:
+        """Atomically append messages to Redis session list and refresh TTL."""
+        self._verify_or_claim_owner(session_id, user_id, claim=True)
+        if not messages:
+            return
+        msg_key = self._messages_key(session_id)
+        serialized = [msg.model_dump_json() for msg in messages]
+        pipe = self.client.pipeline(transaction=True)
+        pipe.rpush(msg_key, *serialized)
+        pipe.ltrim(msg_key, -self.max_messages, -1)
+        pipe.expire(msg_key, self.ttl_seconds)
+        pipe.execute()
 
-    def clear_session(self, session_id: str) -> None:
-        """Remove session key from Redis."""
-        self.client.delete(self._key(session_id))
+    def clear_session(self, session_id: str, user_id: str | None = None) -> None:
+        """Remove session keys from Redis after ownership check."""
+        self._verify_or_claim_owner(session_id, user_id, claim=False)
+        self.client.delete(
+            self._messages_key(session_id),
+            self._owner_key(session_id),
+            self._legacy_key(session_id),
+        )
 
 
 class InMemorySessionStore:
-    """In-memory fallback session store when Redis is unavailable."""
+    """Thread-safe, TTL-bounded in-memory fallback session store."""
 
     backend_name = "memory"
 
-    def __init__(self, max_messages: int = 20) -> None:
+    def __init__(
+        self,
+        max_messages: int = 20,
+        ttl_seconds: int = 86400,
+        max_sessions: int = 1000,
+    ) -> None:
         self.max_messages = max_messages
+        self.ttl_seconds = ttl_seconds
+        self.max_sessions = max_sessions
+        self._lock = threading.Lock()
         self._sessions: dict[str, list[ChatMessage]] = {}
+        self._owners: dict[str, str] = {}
+        self._expires_at: dict[str, float] = {}
 
-    def get_history(self, session_id: str) -> list[ChatMessage]:
+    def _prune_locked(self, now: float) -> None:
+        expired = [sid for sid, exp in self._expires_at.items() if exp <= now]
+        for sid in expired:
+            self._sessions.pop(sid, None)
+            self._owners.pop(sid, None)
+            self._expires_at.pop(sid, None)
+        while len(self._sessions) > self.max_sessions and self._expires_at:
+            oldest_sid = min(self._expires_at, key=lambda sid: self._expires_at[sid])
+            self._sessions.pop(oldest_sid, None)
+            self._owners.pop(oldest_sid, None)
+            self._expires_at.pop(oldest_sid, None)
+
+    def get_owner(self, session_id: str) -> str | None:
+        """Return owning user_id for an active non-expired session."""
+        with self._lock:
+            self._prune_locked(time.monotonic())
+            return self._owners.get(session_id)
+
+    def get_history(self, session_id: str, user_id: str | None = None) -> list[ChatMessage]:
         """Return messages stored in memory for session_id."""
-        return list(self._sessions.get(session_id, []))
+        with self._lock:
+            self._prune_locked(time.monotonic())
+            owner = self._owners.get(session_id)
+            if user_id is not None and owner is not None and owner != user_id:
+                raise SessionOwnershipError(f"Session '{session_id}' belongs to a different user")
+            return list(self._sessions.get(session_id, []))
 
-    def append_messages(self, session_id: str, messages: list[ChatMessage]) -> None:
-        """Append messages and keep recent window in memory."""
-        history = self._sessions.setdefault(session_id, [])
-        history.extend(messages)
-        self._sessions[session_id] = history[-self.max_messages :]
+    def append_messages(
+        self,
+        session_id: str,
+        messages: list[ChatMessage],
+        user_id: str | None = None,
+    ) -> None:
+        """Append messages under lock, bind session owner, and enforce TTL/bounds."""
+        now = time.monotonic()
+        with self._lock:
+            self._prune_locked(now)
+            owner = self._owners.get(session_id)
+            if user_id is not None:
+                if owner is not None and owner != user_id:
+                    raise SessionOwnershipError(
+                        f"Session '{session_id}' belongs to a different user"
+                    )
+                self._owners[session_id] = user_id
+            history = self._sessions.setdefault(session_id, [])
+            history.extend(messages)
+            self._sessions[session_id] = history[-self.max_messages :]
+            self._expires_at[session_id] = now + max(1, self.ttl_seconds)
+            self._prune_locked(now)
 
-    def clear_session(self, session_id: str) -> None:
+    def clear_session(self, session_id: str, user_id: str | None = None) -> None:
         """Clear in-memory session history."""
-        self._sessions.pop(session_id, None)
+        with self._lock:
+            owner = self._owners.get(session_id)
+            if user_id is not None and owner is not None and owner != user_id:
+                raise SessionOwnershipError(f"Session '{session_id}' belongs to a different user")
+            self._sessions.pop(session_id, None)
+            self._owners.pop(session_id, None)
+            self._expires_at.pop(session_id, None)
 
 
 _IN_MEMORY_SESSIONS = InMemorySessionStore()

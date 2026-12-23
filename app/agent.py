@@ -580,7 +580,7 @@ def run_chat_turn(
 ) -> ChatResponse:
     """Process one conversational turn using strict tools and persistent/session memory."""
     cfg = settings or get_settings()
-    history = session_store.get_history(request.session_id)
+    history = session_store.get_history(request.session_id, user_id=request.user_id)
     prefs = pref_store.get_preferences(request.user_id)
 
     executor = SiftToolExecutor(
@@ -606,6 +606,7 @@ def run_chat_turn(
             ChatMessage(role="user", content=request.message),
             ChatMessage(role="assistant", content=reply),
         ],
+        user_id=request.user_id,
     )
     updated_prefs = pref_store.get_preferences(request.user_id)
     return ChatResponse(

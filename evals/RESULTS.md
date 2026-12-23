@@ -42,6 +42,9 @@
    - Set `LLM_PROVIDER=openai` (the live client implemented in `app/agent.py` via `_run_openai_agent`).
    - Set `OPENAI_API_KEY` (valid, funded API key — never commit `.env`).
    - Optionally set `OPENAI_MODEL` (defaults to `gpt-4o-mini`).
-2. **Eval Runner Live-Mode Wiring (`evals/run_evals.py`)**:
-   - Note that `run_eval_suite()` in `evals/run_evals.py` currently instantiates `Settings(..., llm_provider="mock", openai_api_key="")` and does not record per-case latencies.
-   - Before executing a live run, add a `--live` option in `evals/run_evals.py` to read `LLM_PROVIDER`/`OPENAI_API_KEY`/`OPENAI_MODEL` from `.env` and record `time.perf_counter()` per case for the `Mean / p50 / p95` latency columns (and optionally `--live-embedder` to use `BAAI/bge-small-en-v1.5`).
+2. **Running Live Evaluation (`evals/run_evals.py`)**:
+   - `evals/run_evals.py` supports `--live` (failing fast if `OPENAI_API_KEY` is missing), `--live-embedder`, per-case `time.perf_counter()` timing (`mean` / `median` p50 / `p95` ms), and `--write-results` (writing this file only when a real live run executes).
+   - Once configured, run:
+     ```bash
+     python -m evals.run_evals --live --live-embedder --write-results
+     ```

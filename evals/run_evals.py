@@ -1,16 +1,22 @@
-"""Runner for the 55-case Sift eval suite (explicitly labeling mock agent runs)."""
+"""Runner for the 55-case Sift eval suite with latency metrics and strict mock/live labeling."""
 
+import argparse
 import json
+import math
+import statistics
+import subprocess
 import tempfile
+import time
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 from pydantic import BaseModel
 
 from app.agent import ChatRequest, ChatResponse, run_chat_turn
-from app.config import Settings
+from app.config import Settings, get_settings
 from app.db import JsonJobStore
-from app.embeddings import Embedder, LocalEmbedder
+from app.embeddings import Embedder, LocalEmbedder, index_json_embeddings
 from app.memory import InMemorySessionStore, JsonPreferenceStore
 from evals.cases import EvalCase, build_eval_cases, build_eval_corpus
 
@@ -51,27 +57,61 @@ class _DeterministicEvalEmbedder:
         return self._vec(query)
 
 
+class CategoryEvalStats(BaseModel):
+    """Per-category pass-rate and latency summary."""
+
+    cases: int
+    passed: int
+    failed: int
+    pass_rate: float
+    mean_latency_ms: float
+    median_latency_ms: float
+    p95_latency_ms: float
+
+
 class EvalCaseResult(BaseModel):
-    """Result for a single eval case."""
+    """Result and measured turn execution latency for a single eval case."""
 
     case_id: str
     category: str
     passed: bool
     is_mock: bool
+    latency_ms: float
     reason: str | None = None
 
 
 class EvalReport(BaseModel):
-    """Aggregate evaluation report with explicit mock labeling."""
+    """Aggregate evaluation report with explicit mock vs live labeling."""
 
     mode: str
     disclaimer: str
     live_llm_accuracy_measured: bool
+    latency_measured_live: bool
+    latency_label: str
+    llm_provider: str
+    llm_model: str
+    embedder_name: str
     total_cases: int
     passed_cases: int
     failed_cases: int
     pass_rate: float
+    mean_latency_ms: float
+    median_latency_ms: float
+    p95_latency_ms: float
+    category_metrics: dict[str, CategoryEvalStats]
     results: list[EvalCaseResult]
+
+
+def compute_latency_stats(latencies_ms: list[float]) -> tuple[float, float, float]:
+    """Compute (mean, median, p95) latencies in milliseconds."""
+    if not latencies_ms:
+        return 0.0, 0.0, 0.0
+    ordered = sorted(float(x) for x in latencies_ms)
+    mean_val = statistics.mean(ordered)
+    median_val = statistics.median(ordered)
+    p95_idx = min(len(ordered) - 1, max(0, math.ceil(0.95 * len(ordered)) - 1))
+    p95_val = ordered[p95_idx]
+    return round(mean_val, 3), round(median_val, 3), round(p95_val, 3)
 
 
 def _check_case(case: EvalCase, resp: ChatResponse) -> str | None:
@@ -127,15 +167,54 @@ def _check_case(case: EvalCase, resp: ChatResponse) -> str | None:
     return None
 
 
-def run_eval_suite(use_live_embedder: bool = False) -> EvalReport:
-    """Execute all eval cases in an isolated temp directory and return an EvalReport."""
+def _build_category_metrics(results: list[EvalCaseResult]) -> dict[str, CategoryEvalStats]:
+    grouped: dict[str, list[EvalCaseResult]] = {}
+    for row in results:
+        grouped.setdefault(row.category, []).append(row)
+    summary: dict[str, CategoryEvalStats] = {}
+    for category, rows in grouped.items():
+        passed = sum(1 for r in rows if r.passed)
+        total = len(rows)
+        mean_ms, median_ms, p95_ms = compute_latency_stats([r.latency_ms for r in rows])
+        summary[category] = CategoryEvalStats(
+            cases=total,
+            passed=passed,
+            failed=total - passed,
+            pass_rate=round(passed / max(total, 1), 4),
+            mean_latency_ms=mean_ms,
+            median_latency_ms=median_ms,
+            p95_latency_ms=p95_ms,
+        )
+    return summary
+
+
+def run_eval_suite(
+    use_live_embedder: bool = False,
+    *,
+    live: bool = False,
+    settings: Settings | None = None,
+) -> EvalReport:
+    """Execute all eval cases in isolation and return pass/fail and latency metrics."""
+    base_cfg = settings or get_settings()
+    if live:
+        if base_cfg.llm_provider.lower() != "openai" or not base_cfg.openai_api_key.strip():
+            raise RuntimeError(
+                "Live eval mode (--live) requires LLM_PROVIDER=openai and a non-empty "
+                "OPENAI_API_KEY; refusing to fall back to mock."
+            )
+
     cases = build_eval_cases()
     corpus = build_eval_corpus()
     embedder: Embedder = (
-        LocalEmbedder(cache_dir=Path(".cache/fastembed"))
+        LocalEmbedder(
+            model_name=base_cfg.embedding_model,
+            cache_dir=Path(base_cfg.embedding_cache_dir),
+            dim=base_cfg.embedding_dim,
+        )
         if use_live_embedder
         else _DeterministicEvalEmbedder()
     )
+    embedder_name = base_cfg.embedding_model if use_live_embedder else "deterministic-stub"
 
     results: list[EvalCaseResult] = []
     any_mock = False
@@ -145,6 +224,7 @@ def run_eval_suite(use_live_embedder: bool = False) -> EvalReport:
         job_store = JsonJobStore(tmp_path / "jobs.json")
         job_store.ensure_schema()
         job_store.upsert_jobs(corpus)
+        stored_corpus = job_store.list_jobs(active_only=True)
 
         pref_store = JsonPreferenceStore(tmp_path / "prefs.json")
         pref_store.ensure_schema()
@@ -155,12 +235,21 @@ def run_eval_suite(use_live_embedder: bool = False) -> EvalReport:
             jobs_json_path=tmp_path / "jobs.json",
             preferences_json_path=tmp_path / "prefs.json",
             embeddings_npz_path=tmp_path / "embeddings.npz",
-            llm_provider="mock",
-            openai_api_key="",
+            embedding_model=base_cfg.embedding_model,
+            embedding_dim=base_cfg.embedding_dim,
+            embedding_cache_dir=base_cfg.embedding_cache_dir,
+            llm_provider=base_cfg.llm_provider if live else "mock",
+            openai_api_key=base_cfg.openai_api_key if live else "",
+            openai_model=base_cfg.openai_model,
         )
+
+        # Warm embedder and corpus vector cache before timing per-case turn latency.
+        index_json_embeddings(stored_corpus, embedder, cfg.embeddings_npz_path)
+        embedder.embed_query("warmup")
 
         for case in cases:
             last_resp: ChatResponse | None = None
+            t0 = time.perf_counter()
             for idx, message in enumerate(case.turns):
                 sess = (
                     f"{case.session_id}-new"
@@ -179,8 +268,13 @@ def run_eval_suite(use_live_embedder: bool = False) -> EvalReport:
                     session_store=session_store,
                     settings=cfg,
                 )
+            elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)
             assert last_resp is not None
             any_mock = any_mock or last_resp.is_mock
+            if live and last_resp.is_mock:
+                raise RuntimeError(
+                    f"Case {case.case_id} executed in mock mode during --live run."
+                )
             failure_reason = _check_case(case, last_resp)
             results.append(
                 EvalCaseResult(
@@ -188,40 +282,184 @@ def run_eval_suite(use_live_embedder: bool = False) -> EvalReport:
                     category=case.category,
                     passed=failure_reason is None,
                     is_mock=last_resp.is_mock,
+                    latency_ms=elapsed_ms,
                     reason=failure_reason,
                 )
             )
 
     passed = sum(1 for r in results if r.passed)
     total = len(results)
+    mean_ms, median_ms, p95_ms = compute_latency_stats([r.latency_ms for r in results])
+    category_metrics = _build_category_metrics(results)
+    is_live_run = live and not any_mock
+
     mode = (
-        "MOCK_AGENT_EVAL (mock planner, NOT live LLM accuracy)"
-        if any_mock
-        else "LIVE_LLM_EVAL"
+        "LIVE_LLM_EVAL"
+        if is_live_run
+        else "MOCK_AGENT_EVAL (mock planner, NOT live LLM accuracy)"
     )
+    disclaimer = (
+        "Live LLM evaluation results measured via time.perf_counter()."
+        if is_live_run
+        else "Mock agent eval verifies deterministic tool routing, strict Pydantic v2 schemas, "
+        "hybrid search, and memory wiring only — accuracy and latency are mock/not live-measured."
+    )
+    latency_label = (
+        "LIVE_LLM_LATENCY_MS"
+        if is_live_run
+        else "MOCK_HARNESS_OVERHEAD_MS (mock/not live LLM latency)"
+    )
+
     return EvalReport(
         mode=mode,
-        disclaimer=(
-            "Mock agent eval verifies deterministic tool routing, strict Pydantic v2 schemas, "
-            "hybrid search, and memory wiring only — NOT real LLM accuracy."
-            if any_mock
-            else "Live LLM evaluation results."
-        ),
-        live_llm_accuracy_measured=not any_mock,
+        disclaimer=disclaimer,
+        live_llm_accuracy_measured=is_live_run,
+        latency_measured_live=is_live_run,
+        latency_label=latency_label,
+        llm_provider=cfg.llm_provider if is_live_run else "mock",
+        llm_model=cfg.openai_model if is_live_run else "mock-planner",
+        embedder_name=embedder_name,
         total_cases=total,
         passed_cases=passed,
         failed_cases=total - passed,
         pass_rate=round(passed / max(total, 1), 4),
+        mean_latency_ms=mean_ms,
+        median_latency_ms=median_ms,
+        p95_latency_ms=p95_ms,
+        category_metrics=category_metrics,
         results=results,
     )
 
 
+def _current_git_sha() -> str:
+    try:
+        out = subprocess.check_output(
+            ["git", "rev-parse", "--short", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        )
+        return out.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
+def format_results_markdown(report: EvalReport, git_commit: str | None = None) -> str:
+    """Format a measured live EvalReport into evals/RESULTS.md markdown."""
+    if not report.live_llm_accuracy_measured or not report.latency_measured_live:
+        raise ValueError("Cannot format live RESULTS.md from a mock or unmeasured eval run.")
+
+    now_utc = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    sha = git_commit or _current_git_sha()
+    slice_lines = []
+    for cat in ("search", "agent_tools", "memory", "filtering_edge"):
+        stats = report.category_metrics.get(cat)
+        if stats is None:
+            continue
+        slice_lines.append(
+            f"| `{cat}` | {stats.cases} | {stats.passed} | {stats.failed} | "
+            f"{stats.pass_rate * 100:.1f}% | {stats.mean_latency_ms:.2f} | "
+            f"{stats.median_latency_ms:.2f} | {stats.p95_latency_ms:.2f} |"
+        )
+
+    failures = [r for r in report.results if not r.passed]
+    failure_block = (
+        "\n".join(f"- `{r.case_id}`: {r.reason}" for r in failures)
+        if failures
+        else "- None (all cases passed)."
+    )
+    return "\n".join(
+        [
+            "# Sift Agent Evaluation Results",
+            "",
+            f"> **Status: MEASURED LIVE RUN (`{now_utc}`).**",
+            "",
+            "---",
+            "",
+            "## Run Metadata",
+            "",
+            "| Field | Value |",
+            "|---|---|",
+            f"| **Date (UTC)** | `{now_utc}` |",
+            f"| **Git Commit** | `{sha}` |",
+            f"| **LLM Provider & Model** | `{report.llm_provider} / {report.llm_model}` |",
+            f"| **Embedder** | `{report.embedder_name}` |",
+            f"| **Eval Suite & Case Count** | `{report.total_cases}` cases (`evals/cases.py`) |",
+            "| **Baseline Definition** | Deterministic 16-job corpus (`build_eval_corpus()` in `evals/cases.py`). |",
+            "| **Latency Measurement Method** | Wall-clock `time.perf_counter()` per case (`run_chat_turn()` turns), excluding one-time embedder warmup and corpus pre-indexing; mean, median (p50), and nearest-rank p95 in ms. |",
+            "| **Live LLM Accuracy Measured** | `true` |",
+            "",
+            "---",
+            "",
+            "## Metrics Table",
+            "",
+            "| Slice | Cases | Passed | Failed | Pass Rate | Mean Latency (ms) | Median p50 Latency (ms) | p95 Latency (ms) |",
+            "|---|---:|---:|---:|---:|---:|---:|---:|",
+            (
+                f"| **Overall** | {report.total_cases} | {report.passed_cases} | {report.failed_cases} | "
+                f"{report.pass_rate * 100:.1f}% | {report.mean_latency_ms:.2f} | "
+                f"{report.median_latency_ms:.2f} | {report.p95_latency_ms:.2f} |"
+            ),
+            *slice_lines,
+            "",
+            "### Failure Breakdown",
+            failure_block,
+            "",
+        ]
+    )
+
+
+def write_results_markdown(
+    report: EvalReport,
+    output_path: Path = Path("evals/RESULTS.md"),
+    git_commit: str | None = None,
+) -> None:
+    """Persist RESULTS.md ONLY when report came from an authentic live LLM run."""
+    content = format_results_markdown(report, git_commit=git_commit)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    output_path.write_text(content, encoding="utf-8")
+
+
 def main() -> None:
-    """CLI entrypoint to run the 55-case eval suite and print a labeled report."""
-    report = run_eval_suite(use_live_embedder=False)
+    """CLI entrypoint to run the 55-case eval suite with explicit mock vs live reporting."""
+    parser = argparse.ArgumentParser(description="Run Sift 55-case agent & search evaluation suite.")
+    parser.add_argument(
+        "--live",
+        action="store_true",
+        help="Run against configured live OpenAI key instead of mock planner.",
+    )
+    parser.add_argument(
+        "--live-embedder",
+        action="store_true",
+        help="Use local BAAI/bge-small-en-v1.5 embedder instead of deterministic eval stub.",
+    )
+    parser.add_argument(
+        "--write-results",
+        type=Path,
+        nargs="?",
+        const=Path("evals/RESULTS.md"),
+        default=None,
+        help="Write measured live results markdown (allowed ONLY with --live).",
+    )
+    args = parser.parse_args()
+
+    if args.write_results is not None and not args.live:
+        raise SystemExit(
+            "Error: --write-results requires --live with a configured LLM key; refusing to write mock numbers."
+        )
+
+    try:
+        report = run_eval_suite(
+            use_live_embedder=args.live_embedder,
+            live=args.live,
+        )
+    except RuntimeError as exc:
+        raise SystemExit(f"Error: {exc}") from exc
+
+    if args.write_results is not None:
+        write_results_markdown(report, output_path=args.write_results)
+
     summary: dict[str, Any] = report.model_dump(exclude={"results"})
-    failures = [r.model_dump() for r in report.results if not r.passed]
-    summary["failures"] = failures
+    summary["failures"] = [r.model_dump() for r in report.results if not r.passed]
     print(json.dumps(summary, indent=2))
     if report.failed_cases > 0:
         raise SystemExit(1)

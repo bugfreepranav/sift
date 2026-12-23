@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.config import Settings
 from app.db import JobStore, PostgresJobStore
 from app.embeddings import Embedder, build_job_embedding_text, load_embedding_cache
+from app.locks import get_path_lock
 from app.models import utc_now
 
 EventType = Literal["click", "dwell", "save", "dismiss"]
@@ -146,9 +147,10 @@ class JsonFeedbackStore:
 
     def ensure_schema(self) -> None:
         """Create parent directory and empty feedback list if missing."""
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if not self.path.exists():
-            self._write_all([])
+        with get_path_lock(self.path):
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            if not self.path.exists():
+                self._write_all([])
 
     def _read_all(self) -> list[dict[str, Any]]:
         if not self.path.exists():
@@ -172,17 +174,20 @@ class JsonFeedbackStore:
             raise
 
     def record_event(self, event: FeedbackEvent) -> FeedbackEvent:
-        """Append feedback event to JSON file."""
-        rows = self._read_all()
-        rows.append(event.model_dump(mode="json"))
-        self._write_all(rows)
-        return event
+        """Append feedback event to JSON file safely under path lock."""
+        with get_path_lock(self.path):
+            rows = self._read_all()
+            rows.append(event.model_dump(mode="json"))
+            self._write_all(rows)
+            return event
 
     def list_events(self, user_id: str, limit: int = 50) -> list[FeedbackEvent]:
         """Return newest feedback events for user_id."""
+        with get_path_lock(self.path):
+            rows = self._read_all()
         matched = [
             FeedbackEvent.model_validate(item)
-            for item in reversed(self._read_all())
+            for item in reversed(rows)
             if item.get("user_id") == user_id
         ]
         return matched[:limit]
@@ -269,18 +274,24 @@ def _resolve_job_vectors(
     embedder: Embedder,
     settings: Settings,
 ) -> dict[int, np.ndarray]:
+    unique_ids = list(dict.fromkeys(job_ids))
+    resolved: dict[int, np.ndarray] = {}
     if isinstance(job_store, PostgresJobStore):
-        pg_vecs = job_store.get_embeddings_by_ids(job_ids)
-        if pg_vecs:
-            return {jid: np.asarray(vec, dtype=np.float32) for jid, vec in pg_vecs.items()}
+        pg_vecs = job_store.get_embeddings_by_ids(unique_ids)
+        for jid, vec in pg_vecs.items():
+            resolved[jid] = np.asarray(vec, dtype=np.float32)
 
-    cached, cached_dim = load_embedding_cache(Path(settings.embeddings_npz_path))
+    remaining_ids = [jid for jid in unique_ids if jid not in resolved]
+    if not remaining_ids:
+        return resolved
+
+    with get_path_lock(Path(settings.embeddings_npz_path)):
+        cached, cached_dim = load_embedding_cache(Path(settings.embeddings_npz_path))
     if cached_dim and cached_dim != embedder.dim:
         cached = {}
 
-    resolved: dict[int, np.ndarray] = {}
     missing_jobs = []
-    for jid in dict.fromkeys(job_ids):
+    for jid in remaining_ids:
         job = job_store.get_job(jid)
         if job is None:
             continue
